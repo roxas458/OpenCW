@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use opencw_assets::{Assets,Province,Result};
 use opencw_parser::{Entry,Value};
 #[derive(Debug)] pub struct State {pub id:u32,pub provinces:Vec<u32>,pub owner:Option<String>}
-pub struct World {pub provinces:BTreeMap<u32,Province>,pub states:BTreeMap<u32,State>,pub province_state:BTreeMap<u32,u32>,pub countries:BTreeMap<String,String>,pub country_colors:BTreeMap<String,[u8;3]>}
+pub struct World {pub provinces:BTreeMap<u32,Province>,pub states:BTreeMap<u32,State>,pub province_state:BTreeMap<u32,u32>,pub countries:BTreeMap<String,String>,pub country_colors:BTreeMap<String,[u8;3]>,pub localization:BTreeMap<String,String>}
 fn get<'a>(e:&'a [Entry],k:&str)->Option<&'a Value>{e.iter().find(|x|x.key.as_deref()==Some(k)).map(|x|&x.value)}
 fn block(v:Option<&Value>)->Option<&[Entry]>{match v {Some(Value::Block(b))=>Some(b),_=>None}}
 fn atom(v:Option<&Value>)->Option<&str>{match v{Some(Value::Atom(a))=>Some(a),_=>None}}
@@ -10,7 +10,7 @@ fn bad(s:&str)->std::io::Error{std::io::Error::new(std::io::ErrorKind::InvalidDa
 impl World {
  pub fn load(a:&Assets)->Result<Self>{
  let provinces:BTreeMap<_,_>=a.provinces()?.into_iter().map(|p|(p.id,p)).collect();
- let mut states=BTreeMap::new();let mut province_state=BTreeMap::new();let mut countries=BTreeMap::new();let mut country_colors=BTreeMap::new();
+ let mut states=BTreeMap::new();let mut province_state=BTreeMap::new();let mut countries=BTreeMap::new();let mut country_colors=BTreeMap::new();let localization=a.localization("english")?;
  for (_,entries) in a.scripts("common/country_tags")? {for e in entries {if let (Some(k),Value::Atom(v))=(e.key,e.value){countries.insert(k,v);}}}
  for (path,entries) in a.scripts("common/countries")? {
  let file=path.file_name().and_then(|x|x.to_str()).unwrap_or("");
@@ -32,9 +32,9 @@ impl World {
  }
  if states.insert(id,State{id,provinces:ps,owner}).is_some(){return Err(bad("duplicate state").into());}
  }
- Ok(Self{provinces,states,province_state,countries,country_colors})
+ Ok(Self{provinces,states,province_state,countries,country_colors,localization})
  }
- pub fn owner(&self,p:u32)->Option<&str>{self.states.get(self.province_state.get(&p)?)?.owner.as_deref()}
+ pub fn owner(&self,p:u32)->Option<&str>{self.states.get(self.province_state.get(&p)?)?.owner.as_deref()}\n pub fn province_name(&self,p:u32)->Option<&str>{self.localization.get(&format!("PROV_{p}")).map(String::as_str)}\n pub fn state_name(&self,s:u32)->Option<&str>{self.localization.get(&format!("STATE_{s}")).map(String::as_str)}\n pub fn country_name(&self,tag:&str)->Option<&str>{self.localization.get(tag).map(String::as_str)}
 }
 
 impl World {
@@ -75,7 +75,7 @@ mod map_tests {
   let provinces=[([1,2,3],1u32),([4,5,6],2u32)];
   let mut map=BTreeMap::new();
   for (rgb,id) in provinces { map.insert(id,Province{id,rgb,kind:"land".into()}); }
-  let world=World{provinces:map,states:BTreeMap::new(),province_state:BTreeMap::new(),countries:BTreeMap::new(),country_colors:BTreeMap::new()};
+  let world=World{provinces:map,states:BTreeMap::new(),province_state:BTreeMap::new(),countries:BTreeMap::new(),country_colors:BTreeMap::new(),localization:BTreeMap::new()};
   let pixels=compose_map(&world,&[[1,2,3],[4,5,6]],2,1,false,Some(1),false);
   assert_eq!(pixels.len(),8);
   assert!(pixels[0]>1 && pixels[1]>2 && pixels[2]>3);
