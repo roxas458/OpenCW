@@ -1,61 +1,47 @@
-use std::sync::Arc;
-use winit::{application::ApplicationHandler,event::WindowEvent,event_loop::{ActiveEventLoop,EventLoop},window::{Window,WindowId}};
-struct App { pixels:Vec<u8>, width:u32,height:u32, gpu:Option<Gpu> }
-struct Gpu { window:Arc<Window>, surface:wgpu::Surface<'static>,device:wgpu::Device,queue:wgpu::Queue,config:wgpu::SurfaceConfiguration,pipeline:wgpu::RenderPipeline,group:wgpu::BindGroup }
+use std::{collections::HashMap,sync::Arc};
+use winit::{application::ApplicationHandler,event::{WindowEvent,ElementState,MouseButton,MouseScrollDelta},event_loop::{ActiveEventLoop,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Window,WindowId}};
+struct App { pixels:Vec<u8>,source:Vec<[u8;3]>,width:u32,height:u32,ids:HashMap<[u8;3],u32>,owners:HashMap<u32,String>,gpu:Option<Gpu>,center:[f32;2],zoom:f32,cursor:[f64;2],drag:bool }
+struct Gpu { window:Arc<Window>,surface:wgpu::Surface<'static>,device:wgpu::Device,queue:wgpu::Queue,config:wgpu::SurfaceConfiguration,pipeline:wgpu::RenderPipeline,group:wgpu::BindGroup,camera:wgpu::Buffer }
 impl Gpu {
  async fn new(window:Arc<Window>,w:u32,h:u32,pixels:&[u8])->Result<Self,String>{
- let instance=wgpu::Instance::default();
- let surface=instance.create_surface(window.clone()).map_err(|e|e.to_string())?;
+ let instance=wgpu::Instance::default();let surface=instance.create_surface(window.clone()).map_err(|e|e.to_string())?;
  let adapter=instance.request_adapter(&wgpu::RequestAdapterOptions{compatible_surface:Some(&surface),..Default::default()}).await.ok_or("No adapter")?;
  let (device,queue)=adapter.request_device(&wgpu::DeviceDescriptor::default(),None).await.map_err(|e|e.to_string())?;
- let size=window.inner_size();
- let config=surface.get_default_config(&adapter,size.width.max(1),size.height.max(1)).ok_or("Unsupported surface")?;
- surface.configure(&device,&config);
- let texture=opencw_render::upload_map(&device,&queue,w,h,pixels)?;
- let view=texture.create_view(&Default::default());
+ let size=window.inner_size();let config=surface.get_default_config(&adapter,size.width.max(1),size.height.max(1)).ok_or("Unsupported surface")?;surface.configure(&device,&config);
+ let texture=opencw_render::upload_map(&device,&queue,w,h,pixels)?;let view=texture.create_view(&Default::default());
  let sampler=device.create_sampler(&wgpu::SamplerDescriptor{mag_filter:wgpu::FilterMode::Nearest,min_filter:wgpu::FilterMode::Nearest,..Default::default()});
  let shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Map"),source:wgpu::ShaderSource::Wgsl(include_str!("../../opencw-render/src/map.wgsl").into())});
+ let camera=device.create_buffer(&wgpu::BufferDescriptor{label:Some("Camera"),size:16,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
  let pipeline=device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("Map"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),buffers:&[],compilation_options:Default::default()},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),targets:&[Some(config.format.into())],compilation_options:Default::default()}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview:None,cache:None});
- let uniform=device.create_buffer(&wgpu::BufferDescriptor{label:Some("Camera"),size:16,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
- let bytes:Vec<u8>=[0.5f32,0.5,1.0,1.0].iter().flat_map(|x|x.to_le_bytes()).collect();
- queue.write_buffer(&uniform,0,&bytes);
- let group=device.create_bind_group(&wgpu::BindGroupDescriptor{label:None,layout:&pipeline.get_bind_group_layout(0),entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&view)},wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Sampler(&sampler)},wgpu::BindGroupEntry{binding:2,resource:uniform.as_entire_binding()}]});
- Ok(Self{window,surface,device,queue,config,pipeline,group})
+ let group=device.create_bind_group(&wgpu::BindGroupDescriptor{label:None,layout:&pipeline.get_bind_group_layout(0),entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&view)},wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Sampler(&sampler)},wgpu::BindGroupEntry{binding:2,resource:camera.as_entire_binding()}]});
+ Ok(Self{window,surface,device,queue,config,pipeline,group,camera})
  }
- fn draw(&self)->Result<(),wgpu::SurfaceError>{
- let frame=self.surface.get_current_texture()?;
- let view=frame.texture.create_view(&Default::default());
- let mut encoder=self.device.create_command_encoder(&Default::default());
- {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:None,color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None});
- pass.set_pipeline(&self.pipeline);pass.set_bind_group(0,&self.group,&[]);pass.draw(0..3,0..1);}
- self.queue.submit(Some(encoder.finish()));frame.present();Ok(())
+ fn update_camera(&self,center:[f32;2],zoom:f32,map_aspect:f32){
+ let view=self.config.width as f32/self.config.height.max(1) as f32;
+ let (sx,sy)=if view>map_aspect {(zoom,zoom*map_aspect/view)}else{(zoom*view/map_aspect,zoom)};
+ let bytes:[f32;4]=[center[0],center[1],sx,sy];let raw:Vec<u8>=bytes.iter().flat_map(|v|v.to_le_bytes()).collect();self.queue.write_buffer(&self.camera,0,&raw);
  }
+ fn draw(&self)->Result<(),wgpu::SurfaceError>{let frame=self.surface.get_current_texture()?;let view=frame.texture.create_view(&Default::default());let mut enc=self.device.create_command_encoder(&Default::default());{let mut p=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:None,color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None});p.set_pipeline(&self.pipeline);p.set_bind_group(0,&self.group,&[]);p.draw(0..3,0..1);}self.queue.submit(Some(enc.finish()));frame.present();Ok(())}
+}
+impl App {
+ fn redraw(&mut self){if let Some(g)=&self.gpu{g.update_camera(self.center,self.zoom,self.width as f32/self.height.max(1) as f32);g.window.request_redraw();}}
+ fn pick(&self,pos:[f64;2])->Option<u32>{let g=self.gpu.as_ref()?;let size=g.window.inner_size();let aspect=self.width as f32/self.height as f32;let view=size.width as f32/size.height.max(1) as f32;let (sx,sy)=if view>aspect{(1.0,aspect/view)}else{(view/aspect,1.0)};let u=(pos[0] as f32/size.width as f32-0.5)*2.0;let v=(pos[1] as f32/size.height as f32-0.5)*2.0;if u.abs()>sx*self.zoom||v.abs()>sy*self.zoom{return None;}let x=(self.center[0]+u/(2.0*self.zoom*sx)).clamp(0.0,0.999999);let y=(self.center[1]+v/(2.0*self.zoom*sy)).clamp(0.0,0.999999);let i=y as f32;let px=(x*self.width as f32) as usize;let py=(i*self.height as f32) as usize;self.ids.get(self.source.get(py*self.width as usize+px)?).copied()}
 }
 impl ApplicationHandler for App {
- fn resumed(&mut self,el:&ActiveEventLoop){
- if self.gpu.is_some(){return;}
- let result=el.create_window(Window::default_attributes().with_title("OpenCW 0.1.0").with_inner_size(winit::dpi::LogicalSize::new(1280,720))).map_err(|e|e.to_string()).and_then(|w|pollster::block_on(Gpu::new(Arc::new(w),self.width,self.height,&self.pixels)));
- match result{Ok(g)=>{g.window.request_redraw();self.gpu=Some(g);},Err(e)=>{eprintln!("{e}");el.exit();}}
- }
- fn window_event(&mut self,el:&ActiveEventLoop,id:WindowId,event:WindowEvent){
- let Some(g)=self.gpu.as_mut() else{return;};if id!=g.window.id(){return;}
- match event{
+ fn resumed(&mut self,el:&ActiveEventLoop){if self.gpu.is_some(){return;}let result=el.create_window(Window::default_attributes().with_title("OpenCW 0.1.0").with_inner_size(winit::dpi::LogicalSize::new(1280,720))).map_err(|e|e.to_string()).and_then(|w|pollster::block_on(Gpu::new(Arc::new(w),self.width,self.height,&self.pixels)));match result{Ok(g)=>{self.gpu=Some(g);self.redraw();},Err(e)=>{eprintln!("{e}");el.exit();}}}
+ fn window_event(&mut self,el:&ActiveEventLoop,id:WindowId,event:WindowEvent){if self.gpu.as_ref().is_none_or(|g|id!=g.window.id()){return;}match event{
  WindowEvent::CloseRequested=>el.exit(),
- WindowEvent::Resized(s) if s.width>0 && s.height>0=>{g.config.width=s.width;g.config.height=s.height;g.surface.configure(&g.device,&g.config);g.window.request_redraw();},
- WindowEvent::RedrawRequested=>{if let Err(e)=g.draw(){match e{wgpu::SurfaceError::Lost|wgpu::SurfaceError::Outdated=>{g.surface.configure(&g.device,&g.config);g.window.request_redraw();},wgpu::SurfaceError::OutOfMemory=>el.exit(),_=>eprintln!("{e}")}}},
+ WindowEvent::Resized(s)=>{if s.width>0&&s.height>0{let g=self.gpu.as_mut().unwrap();g.config.width=s.width;g.config.height=s.height;g.surface.configure(&g.device,&g.config);self.redraw();}},
+ WindowEvent::CursorMoved{position,..}=>{let now=[position.x,position.y];if self.drag{if let Some(g)=&self.gpu{let size=g.window.inner_size();let dx=(now[0]-self.cursor[0]) as f32/size.width.max(1) as f32;let dy=(now[1]-self.cursor[1]) as f32/size.height.max(1) as f32;self.center[0]=(self.center[0]-dx* self.zoom).clamp(0.0,1.0);self.center[1]=(self.center[1]-dy*self.zoom).clamp(0.0,1.0);}}self.cursor=now;if self.drag{self.redraw();}},
+ WindowEvent::MouseInput{state,button:MouseButton::Right,..}=>{self.drag=state==ElementState::Pressed;},
+ WindowEvent::MouseInput{state:ElementState::Pressed,button:MouseButton::Left,..}=>{if let Some(id)=self.pick(self.cursor){let owner=self.owners.get(&id).map(String::as_str).unwrap_or("Unowned");if let Some(g)=&self.gpu{g.window.set_title(&format!("OpenCW 0.1.0 | Province {id} | {owner}"));}}},
+ WindowEvent::MouseWheel{delta,..}=>{let d=match delta{MouseScrollDelta::LineDelta(_,y)=>y,MouseScrollDelta::PixelDelta(p)=>p.y as f32/40.0};self.zoom=(self.zoom*1.15f32.powf(d)).clamp(1.0,32.0);self.redraw();},
+ WindowEvent::KeyboardInput{event,..} if event.state==ElementState::Pressed=>{if let PhysicalKey::Code(code)=event.physical_key{match code{KeyCode::Home=>{self.center=[0.5,0.5];self.zoom=1.0;self.redraw();},KeyCode::F1|KeyCode::F2=>{},_=>{}}}},
+ WindowEvent::RedrawRequested=>{if let Some(g)=&self.gpu{if let Err(e)=g.draw(){match e{wgpu::SurfaceError::Lost|wgpu::SurfaceError::Outdated=>{g.surface.configure(&g.device,&g.config);g.window.request_redraw();},wgpu::SurfaceError::OutOfMemory=>el.exit(),_=>eprintln!("{e}")}}}},
  _=>{}
- }
- }
+ }}
 }
 fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
 fn run()->Result<(),Box<dyn std::error::Error+Send+Sync>>{
- let root=std::env::args_os().nth(1).ok_or("Usage: opencw-app <HOI4 directory>")?;
- let assets=opencw_assets::Assets::open(root)?;
- let world=opencw_world::World::load(&assets)?;
- let map=assets.map_image()?;
- let (width,height)=map.dimensions();
- let palette=world.political_palette();
- let pixels=map.pixels().flat_map(|p|{let c=palette.get(&p.0).copied().unwrap_or(p.0);[c[0],c[1],c[2],255]}).collect();
- EventLoop::new()?.run_app(&mut App{pixels,width,height,gpu:None})?;
- Ok(())
+ let root=std::env::args_os().nth(1).ok_or("Usage: opencw-app <HOI4 directory>")?;let assets=opencw_assets::Assets::open(root)?;let world=opencw_world::World::load(&assets)?;let map=assets.map_image()?;let(width,height)=map.dimensions();let source:Vec<[u8;3]>=map.pixels().map(|p|p.0).collect();let palette=world.political_palette();let pixels=source.iter().flat_map(|p|{let c=palette.get(p).copied().unwrap_or(*p);[c[0],c[1],c[2],255]}).collect();let ids=world.color_index();let owners=world.states.values().filter_map(|s|s.owner.as_ref().map(|o|(s.id,o.clone()))).collect();EventLoop::new()?.run_app(&mut App{pixels,source,width,height,ids,owners,gpu:None,center:[0.5,0.5],zoom:1.0,cursor:[0.0,0.0],drag:false})?;Ok(())
 }
