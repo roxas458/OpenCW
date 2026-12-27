@@ -102,3 +102,28 @@ mod localization_tests {
   assert_eq!(parsed.get("OTHER").map(String::as_str),Some("Escaped \"quote\""));
  }
 }
+
+#[derive(Debug,Clone)]
+pub struct Adjacency {pub from:u32,pub to:u32,pub kind:String,pub through:Option<u32>}
+impl Assets {
+ pub fn adjacencies(&self)->Result<Vec<Adjacency>>{
+  let path=self.map_path("adjacencies","adjacencies.csv")?;
+  if !path.exists(){return Ok(Vec::new());}
+  parse_adjacencies(&fs::read_to_string(path)?)
+ }
+}
+pub fn parse_adjacencies(text:&str)->Result<Vec<Adjacency>>{
+ let mut out=Vec::new();
+ for (i,line) in text.lines().enumerate(){
+  let line=line.trim().trim_start_matches('\u{feff}');
+  if line.is_empty()||line.starts_with('#'){continue;}
+  let p:Vec<_>=line.split(';').map(str::trim).collect();
+  if p.first().is_some_and(|s|s.eq_ignore_ascii_case("from")){continue;}
+  if p.first()==Some(&"-1"){break;}
+  if p.len()<4{return Err(invalid(format!("Invalid adjacency row {}",i+1)).into());}
+  out.push(Adjacency{from:p[0].parse()?,to:p[1].parse()?,kind:p[2].to_owned(),through:p[3].parse().ok()});
+ }
+ Ok(out)
+}
+#[test]
+fn adjacency_rows(){let a=parse_adjacencies("From;To;Type;Through\n1;2;sea;3\n-1;-1;;-1").unwrap();assert_eq!(a[0].through,Some(3));}
