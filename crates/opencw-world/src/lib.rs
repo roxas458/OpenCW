@@ -159,3 +159,32 @@ mod map_tests {
   assert!(pixels[0]>1 && pixels[1]>2 && pixels[2]>3);
  }
 }
+
+#[derive(Debug,Clone)]
+pub struct ProvinceInfo {
+ pub province_id:u32,
+ pub province_name:String,
+ pub state_id:Option<u32>,
+ pub state_name:String,
+ pub owner_tag:Option<String>,
+ pub owner_name:String,
+ pub province_type:String,
+}
+impl World {
+ pub fn province_info(&self,id:u32,russian:bool)->Option<ProvinceInfo>{
+  let province=self.provinces.get(&id)?;
+  let state_id=self.province_state.get(&id).copied();
+  let state=state_id.and_then(|sid|self.states.get(&sid));
+  let owner=state.and_then(|s|s.owner.as_deref());
+  let name=|key:String|self.localized_name(&key,russian).unwrap_or("Unknown").to_owned();
+  Some(ProvinceInfo{
+   province_id:id,
+   province_name:name(format!("PROV_{id}")),
+   state_id,
+   state_name:state_id.map(|sid|name(format!("STATE_{sid}"))).unwrap_or_else(||"Unknown".into()),
+   owner_tag:owner.map(str::to_owned),
+   owner_name:owner.map(|tag|name(tag.to_owned())).unwrap_or_else(||"Unowned".into()),
+   province_type:province.kind.clone(),
+  })
+ }
+}
