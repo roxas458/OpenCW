@@ -50,3 +50,19 @@ impl World {
  }).collect()
  }
 }
+
+/// Build an RGBA map from province RGB pixels. Borders are detected by comparing
+/// neighboring province IDs; selection is highlighted without modifying source data.
+pub fn compose_map(world:&World, source:&[[u8;3]], width:u32, height:u32, political:bool, selected:Option<u32>, borders:bool)->Vec<u8>{
+ let ids=world.color_index();let palette=world.political_palette();let w=width as usize;let h=height as usize;
+ let mut out=Vec::with_capacity(source.len()*4);
+ for y in 0..h { for x in 0..w {
+  let i=y*w+x;let id=ids.get(&source[i]).copied().unwrap_or(0);
+  let edge=borders && ((x+1<w && ids.get(&source[i+1]).copied().unwrap_or(0)!=id) || (y+1<h && ids.get(&source[i+w]).copied().unwrap_or(0)!=id));
+  let mut c=if political {palette.get(&source[i]).copied().unwrap_or(source[i])} else {source[i]};
+  if selected==Some(id) && id!=0 {c=[c[0].saturating_add(65).min(255),c[1].saturating_add(65).min(255),c[2].saturating_add(65).min(255)];}
+  if edge {c=[25,25,25];}
+  out.extend_from_slice(&[c[0],c[1],c[2],255]);
+ }}
+ out
+}
