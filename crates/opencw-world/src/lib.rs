@@ -12,10 +12,13 @@ impl World {
  let provinces:BTreeMap<_,_>=a.provinces()?.into_iter().map(|p|(p.id,p)).collect();
  let mut states=BTreeMap::new();let mut province_state=BTreeMap::new();let mut countries=BTreeMap::new();let mut country_colors=BTreeMap::new();
  for (_,entries) in a.scripts("common/country_tags")? {for e in entries {if let (Some(k),Value::Atom(v))=(e.key,e.value){countries.insert(k,v);}}}
- for (_,entries) in a.scripts("common/countries")? {
- for e in &entries { if let (Some(tag),Value::Block(body))=(&e.key,&e.value) {
- if let Some(Value::Block(rgb))=get(body,"color") { let vals:Vec<u8>=rgb.iter().filter_map(|x|atom(Some(&x.value)).and_then(|v|v.parse().ok())).collect(); if vals.len()>=3 {country_colors.insert(tag.clone(),[vals[0],vals[1],vals[2]]);} }
- }}
+ for (path,entries) in a.scripts("common/countries")? {
+ let file=path.file_name().and_then(|x|x.to_str()).unwrap_or("");
+ let tag=countries.iter().find(|(_,mapped)| mapped.ends_with(file)).map(|(tag,_)|tag.clone());
+ if let (Some(tag),Some(Value::Block(rgb)))=(tag,get(&entries,"color")) {
+ let vals:Vec<u8>=rgb.iter().filter_map(|x|atom(Some(&x.value)).and_then(|v|v.parse().ok())).collect();
+ if vals.len()>=3 {country_colors.insert(tag,[vals[0],vals[1],vals[2]]);}
+ }
  }
  for (_,entries) in a.scripts("history/states")? {
  let s=block(get(&entries,"state")).ok_or_else(||bad("missing state block"))?;
