@@ -2,7 +2,7 @@ use std::{path::{Path,PathBuf},fs,io};
 use rayon::prelude::*;
 use opencw_parser::Entry;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-pub struct Assets { root: PathBuf }
+pub struct Assets { root: PathBuf, map_config:Vec<Entry> }
 #[derive(Debug)]
 pub struct Province { pub id:u32, pub rgb:[u8;3], pub kind:String }
 fn invalid(s: impl Into<String>) -> io::Error { io::Error::new(io::ErrorKind::InvalidData,s.into()) }
@@ -10,7 +10,7 @@ impl Assets {
  pub fn open(root: impl AsRef<Path>) -> Result<Self> {
   let root= root.as_ref().canonicalize()?;
   if !root.join("map/default.map").is_file() { return Err(invalid("HOI4 map/default.map not found").into()); }
-  Ok(Self{root})
+  let mut assets=Self{root,map_config:Vec::new()};assets.map_config=assets.default_map()?;Ok(assets)
  }
  pub fn script(&self, path:&Path) -> Result<Vec<Entry>> {
   let bytes=fs::read(path)?;
@@ -26,7 +26,7 @@ impl Assets {
   paths.par_iter().map(|p| Ok((p.clone(),self.script(p)?))).collect()
  }
  pub fn map_path(&self,key:&str,fallback:&str)->Result<PathBuf>{
-  let entries=self.default_map()?;
+  let entries=&self.map_config;
   let name=entries.iter().find(|e|e.key.as_deref()==Some(key)).and_then(|e|match &e.value{opencw_parser::Value::Atom(s)=>Some(s.as_str()),_=>None}).unwrap_or(fallback);
   let relative=Path::new(name);
   if relative.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err(invalid("Invalid map resource path").into());}
@@ -127,3 +127,18 @@ pub fn parse_adjacencies(text:&str)->Result<Vec<Adjacency>>{
 }
 #[test]
 fn adjacency_rows(){let a=parse_adjacencies("From;To;Type;Through\n1;2;sea;3\n-1;-1;;-1").unwrap();assert_eq!(a[0].through,Some(3));}
+
+#[derive(Debug,Clone)]
+pub struct ProvinceTerrain {pub coastal:bool,pub terrain:String,pub continent:Option<u32>}
+impl Assets {
+ pub fn province_terrain(&self)->Result<std::collections::BTreeMap<u32,ProvinceTerrain>>{
+ let data=fs::read(self.map_path("definitions","definition.csv")?)?;
+ let mut out=std::collections::BTreeMap::new();
+ for line in String::from_utf8_lossy(&data).lines(){
+ let p:Vec<_>=line.trim_start_matches('\u{feff}').split(';').map(str::trim).collect();
+ if p.len()<7{continue;}
+ if let Ok(id)=p[0].parse::<u32>(){out.insert(id,ProvinceTerrain{coastal:p[5].eq_ignore_ascii_case("true"),terrain:p[6].to_owned(),continent:p.get(7).and_then(|v|v.parse().ok())});}
+ }
+ Ok(out)
+ }
+}
