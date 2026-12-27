@@ -23,7 +23,7 @@ impl Gpu {
  fn update_pixels(&self,pixels:&[u8]){self.queue.write_texture(wgpu::TexelCopyTextureInfo{texture:&self.texture,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},pixels,wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(self.width*4),rows_per_image:Some(self.height)},wgpu::Extent3d{width:self.width,height:self.height,depth_or_array_layers:1});}
  fn update_camera(&self,center:[f32;2],zoom:f32,map_aspect:f32){
  let view=self.config.width as f32/self.config.height.max(1) as f32;
- let (sx,sy)=if view>map_aspect {(zoom,zoom*map_aspect/view)}else{(zoom*view/map_aspect,zoom)};
+ let [sx,sy]=camera_scale(view,map_aspect,zoom);
  let bytes:[f32;4]=[center[0],center[1],sx,sy];let raw:Vec<u8>=bytes.iter().flat_map(|v|v.to_le_bytes()).collect();self.queue.write_buffer(&self.camera,0,&raw);
  }
  fn draw(&mut self,selected:Option<&ui::ProvincePanel>,russian:bool)->Result<(),wgpu::SurfaceError>{let start=std::time::Instant::now();let frame=self.surface.get_current_texture()?;let view=frame.texture.create_view(&Default::default());let mut enc=self.device.create_command_encoder(&Default::default());{let mut p=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:None,color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None});p.set_pipeline(&self.pipeline);p.set_bind_group(0,&self.group,&[]);p.draw(0..3,0..1);}let raw=self.input.take_egui_input(&self.window);
@@ -43,14 +43,23 @@ impl Gpu {
 impl App {
  fn refresh_map(&mut self){let pixels=opencw_world::compose_map(&self.world,&self.source,self.width,self.height,self.political,self.selected,self.borders);if let Some(g)=&self.gpu{g.update_pixels(&pixels);g.window.request_redraw();}}
  fn redraw(&mut self){if let Some(g)=&self.gpu{g.update_camera(self.center,self.zoom,self.width as f32/self.height.max(1) as f32);g.window.request_redraw();}}
- fn pick(&self,pos:[f64;2])->Option<u32>{let g=self.gpu.as_ref()?;let size=g.window.inner_size();let aspect=self.width as f32/self.height as f32;let view=size.width as f32/size.height.max(1) as f32;let (sx,sy)=if view>aspect{(1.0,aspect/view)}else{(view/aspect,1.0)};let u=(pos[0] as f32/size.width as f32-0.5)*2.0;let v=(pos[1] as f32/size.height as f32-0.5)*2.0;if u.abs()>sx*self.zoom||v.abs()>sy*self.zoom{return None;}let x=(self.center[0]+u/(2.0*self.zoom*sx)).clamp(0.0,0.999999);let y=(self.center[1]+v/(2.0*self.zoom*sy)).clamp(0.0,0.999999);let i=y as f32;let px=(x*self.width as f32) as usize;let py=(i*self.height as f32) as usize;self.ids.get(self.source.get(py*self.width as usize+px)?).copied()}
+ fn pick(&self,pos:[f64;2])->Option<u32>{
+ let g=self.gpu.as_ref()?;let size=g.window.inner_size();
+ if size.width==0||size.height==0{return None;}
+ let [sx,sy]=camera_scale(size.width as f32/size.height as f32,self.width as f32/self.height as f32,self.zoom);
+ let x=self.center[0]+(pos[0] as f32/size.width as f32-0.5)*sx;
+ let y=self.center[1]+(pos[1] as f32/size.height as f32-0.5)*sy;
+ if !(0.0..1.0).contains(&x)||!(0.0..1.0).contains(&y){return None;}
+ let px=(x*self.width as f32) as usize;let py=(y*self.height as f32) as usize;
+ self.ids.get(self.source.get(py*self.width as usize+px)?).copied()
+ }
 }
 impl ApplicationHandler for App {
  fn resumed(&mut self,el:&ActiveEventLoop){if self.gpu.is_some(){return;}let result=el.create_window(Window::default_attributes().with_title("OpenCW 0.1.0").with_inner_size(winit::dpi::LogicalSize::new(1280,720))).map_err(|e|e.to_string()).and_then(|w|pollster::block_on(Gpu::new(Arc::new(w),self.width,self.height,&self.pixels)));match result{Ok(g)=>{self.gpu=Some(g);self.pixels.clear();self.pixels.shrink_to_fit();self.redraw();},Err(e)=>{eprintln!("{e}");el.exit();}}}
  fn window_event(&mut self,el:&ActiveEventLoop,id:WindowId,event:WindowEvent){if self.gpu.as_ref().is_none_or(|g|id!=g.window.id()){return;}if let Some(g)=self.gpu.as_mut(){let response=g.input.on_window_event(&g.window,&event);if response.repaint{g.window.request_redraw();}if response.consumed && matches!(&event,WindowEvent::MouseInput{..}|WindowEvent::MouseWheel{..}|WindowEvent::CursorMoved{..}|WindowEvent::KeyboardInput{..}){self.drag=false;return;}}match event{
  WindowEvent::CloseRequested=>el.exit(),
  WindowEvent::Resized(s)=>{if s.width>0&&s.height>0{let g=self.gpu.as_mut().unwrap();g.config.width=s.width;g.config.height=s.height;g.surface.configure(&g.device,&g.config);self.redraw();}},
- WindowEvent::CursorMoved{position,..}=>{let now=[position.x,position.y];if self.drag{if let Some(g)=&self.gpu{let size=g.window.inner_size();let dx=(now[0]-self.cursor[0]) as f32/size.width.max(1) as f32;let dy=(now[1]-self.cursor[1]) as f32/size.height.max(1) as f32;self.center[0]=(self.center[0]-dx* self.zoom).clamp(0.0,1.0);self.center[1]=(self.center[1]-dy*self.zoom).clamp(0.0,1.0);}}self.cursor=now;if self.drag{self.redraw();}},
+ WindowEvent::CursorMoved{position,..}=>{let now=[position.x,position.y];if self.drag{if let Some(g)=&self.gpu{let size=g.window.inner_size();let dx=(now[0]-self.cursor[0]) as f32/size.width.max(1) as f32;let dy=(now[1]-self.cursor[1]) as f32/size.height.max(1) as f32;let [sx,sy]=camera_scale(size.width as f32/size.height.max(1) as f32,self.width as f32/self.height as f32,self.zoom);self.center[0]=(self.center[0]-dx*sx).clamp(0.0,1.0);self.center[1]=(self.center[1]-dy*sy).clamp(0.0,1.0);}}self.cursor=now;if self.drag{self.redraw();}},
  WindowEvent::MouseInput{state,button:MouseButton::Right,..}=>{self.drag=state==ElementState::Pressed;},
  WindowEvent::MouseInput{state:ElementState::Pressed,button:MouseButton::Left,..}=>{if let Some(id)=self.pick(self.cursor){self.selected=Some(id);self.refresh_map();let owner=self.state_for.get(&id).and_then(|s|self.owners.get(s)).map(String::as_str).unwrap_or("Unowned");let state=self.state_for.get(&id).copied().unwrap_or(0);let province_key=format!("PROV_{id}");let state_key=format!("STATE_{state}");let province_name=self.world.localized_name(&province_key,self.russian).unwrap_or("Unknown province");let state_name=self.world.localized_name(&state_key,self.russian).unwrap_or("Unknown state");let country_name=self.world.localized_name(owner,self.russian).unwrap_or(owner);if let Some(g)=&self.gpu{g.window.set_title(&format!("OpenCW | {province_name} ({id}) | {state_name} | {country_name}"));}}},
  WindowEvent::MouseWheel{delta,..}=>{let d=match delta{MouseScrollDelta::LineDelta(_,y)=>y,MouseScrollDelta::PixelDelta(p)=>p.y as f32/40.0};self.zoom=(self.zoom*1.15f32.powf(d)).clamp(1.0,32.0);self.redraw();},
@@ -62,4 +71,14 @@ impl ApplicationHandler for App {
 fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
 fn run()->Result<(),Box<dyn std::error::Error+Send+Sync>>{
  let root=std::path::PathBuf::from(std::env::args_os().nth(1).ok_or("Usage: opencw-app <HOI4 directory>")?);let assets=opencw_assets::Assets::open(&root)?;let world=opencw_world::World::load(&assets)?;let map=opencw_assets::Assets::map_image_async(assets.root().to_path_buf()).join().map_err(|_|"Map loading worker panicked")??;let(width,height)=map.dimensions();let source:Vec<[u8;3]>=map.pixels().map(|p|p.0).collect();let ids=world.color_index();let owners=world.states.values().filter_map(|s|s.owner.as_ref().map(|o|(s.id,o.clone()))).collect();let state_for=world.province_state.iter().map(|(p,s)|(*p,*s)).collect();let pixels=opencw_world::compose_map(&world,&source,width,height,true,None,true);EventLoop::new()?.run_app(&mut App{pixels,source,width,height,ids,owners,state_for,world,gpu:None,center:[0.5,0.5],zoom:1.0,cursor:[0.0,0.0],drag:false,selected:None,political:true,borders:true,russian:false})?;Ok(())
+}
+
+fn camera_scale(view:f32,map:f32,zoom:f32)->[f32;2]{
+ if view>map{[view/map/zoom,1.0/zoom]}else{[1.0/zoom,map/view/zoom]}
+}
+#[cfg(test)]
+mod camera_tests{
+ use super::*;
+ #[test] fn zoom_reduces_visible_extent(){assert_eq!(camera_scale(2.0,2.0,2.0),[0.5,0.5]);}
+ #[test] fn aspect_preserved(){assert_eq!(camera_scale(2.0,1.0,1.0),[2.0,1.0]);}
 }
