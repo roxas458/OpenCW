@@ -29,6 +29,14 @@ impl Assets {
   let text=fs::read(self.root.join("map/definition.csv"))?;
   parse_definitions(&String::from_utf8_lossy(&text))
  }
+ pub fn localization(&self, language:&str)->Result<std::collections::BTreeMap<String,String>>{
+  let root=self.root.join("localisation");
+  let mut stack=vec![root];let mut files=Vec::new();
+  while let Some(dir)=stack.pop(){if !dir.exists(){continue;}for entry in fs::read_dir(dir)?{let path=entry?.path();if path.is_dir(){stack.push(path);}else if path.extension().and_then(|x|x.to_str()).is_some_and(|x|x.eq_ignore_ascii_case("yml")){let name=path.file_name().and_then(|x|x.to_str()).unwrap_or("").to_ascii_lowercase();if name.contains(&language.to_ascii_lowercase()){files.push(path);}}}}
+  files.sort();let mut result=std::collections::BTreeMap::new();
+  for path in files{let bytes=fs::read(path)?;let text=String::from_utf8_lossy(&bytes);result.extend(parse_localization(&text));}
+  Ok(result)
+ }
  pub fn map_image(&self)->Result<image::RgbImage> {
   Ok(image::ImageReader::open(self.root.join("map/provinces.bmp"))?.with_guessed_format()?.decode()?.to_rgb8())
  }
