@@ -3,7 +3,7 @@ use rayon::prelude::*;
 use opencw_assets::{Assets,Province,Result};
 use opencw_parser::{Entry,Value};
 #[derive(Debug)] pub struct State {pub id:u32,pub provinces:Vec<u32>,pub owner:Option<String>}
-pub struct World {pub provinces:BTreeMap<u32,Province>,pub states:BTreeMap<u32,State>,pub province_state:BTreeMap<u32,u32>,pub countries:BTreeMap<String,String>,pub country_colors:BTreeMap<String,[u8;3]>,pub localization:BTreeMap<String,String>,pub localization_ru:BTreeMap<String,String>}
+pub struct World {pub provinces:BTreeMap<u32,Province>,pub states:BTreeMap<u32,State>,pub province_state:BTreeMap<u32,u32>,pub countries:BTreeMap<String,String>,pub country_colors:BTreeMap<String,[u8;3]>,pub localization:BTreeMap<String,String>,pub localization_ru:BTreeMap<String,String>,pub strategic_regions:BTreeMap<u32,Vec<u32>>,pub victory_points:BTreeMap<u32,u32>}
 fn get<'a>(e:&'a [Entry],k:&str)->Option<&'a Value>{e.iter().find(|x|x.key.as_deref()==Some(k)).map(|x|&x.value)}
 fn block(v:Option<&Value>)->Option<&[Entry]>{match v {Some(Value::Block(b))=>Some(b),_=>None}}
 fn atom(v:Option<&Value>)->Option<&str>{match v{Some(Value::Atom(a))=>Some(a),_=>None}}
@@ -28,11 +28,12 @@ fn history_owner(history:&[Entry],date:(u32,u32,u32))->Option<String>{
 }
 impl World {
  pub fn load(a:&Assets)->Result<Self>{Self::load_with_progress(a,|_,_|{})}
- pub fn load_with_progress<F:FnMut(&'static str,f32)>(a:&Assets,mut progress:F)->Result<Self>{
+ pub fn load_with_progress<F:FnMut(&'static str,f32)>(a:&Assets,progress:F)->Result<Self>{Self::load_at(a,(1936,1,1),progress)}
+ pub fn load_at<F:FnMut(&'static str,f32)>(a:&Assets,date:(u32,u32,u32),mut progress:F)->Result<Self>{
  progress("Reading province definitions",0.05);
  let provinces:BTreeMap<_,_>=a.provinces()?.into_iter().map(|p|(p.id,p)).collect();
  progress("Loading localization",0.18);
- let mut states=BTreeMap::new();let mut province_state=BTreeMap::new();let mut countries=BTreeMap::new();let mut country_colors=BTreeMap::new();let localization=a.localization("english")?;let localization_ru=a.localization("russian").unwrap_or_default();
+ let mut victory_points=BTreeMap::new();let mut strategic_regions=BTreeMap::new();let mut states=BTreeMap::new();let mut province_state=BTreeMap::new();let mut countries=BTreeMap::new();let mut country_colors=BTreeMap::new();let localization=a.localization("english")?;let localization_ru=a.localization("russian").unwrap_or_default();
  progress("Loading country tags",0.32);
  for (_,entries) in a.scripts("common/country_tags")? {for e in entries {if let (Some(k),Value::Atom(v))=(e.key,e.value){countries.insert(k,v);}}}
  progress("Loading country definitions",0.48);
@@ -48,7 +49,8 @@ impl World {
  for (_,entries) in a.scripts("history/states")? {
  let s=block(get(&entries,"state")).ok_or_else(||bad("missing state block"))?;
  let id=atom(get(s,"id")).ok_or_else(||bad("missing state id"))?.parse::<u32>()?;
- let owner=block(get(s,"history")).and_then(|h|history_owner(h,(1936,1,1)));
+ let owner=block(get(s,"history")).and_then(|h|history_owner(h,date));
+ if let Some(history)=block(get(s,"history")){for e in history.iter().filter(|e|e.key.as_deref()==Some("victory_points")){if let Some(b)=block(Some(&e.value)){let vals:Vec<u32>=b.iter().filter_map(|x|atom(Some(&x.value))?.parse().ok()).collect();for pair in vals.chunks_exact(2){victory_points.insert(pair[0],pair[1]);}}}}
  let mut ps=Vec::new();
  for e in block(get(s,"provinces")).ok_or_else(||bad("missing provinces"))? {
  let p=atom(Some(&e.value)).ok_or_else(||bad("invalid province"))?.parse::<u32>()?;
@@ -57,8 +59,10 @@ impl World {
  }
  if states.insert(id,State{id,provinces:ps,owner}).is_some(){return Err(bad("duplicate state").into());}
  }
+ progress("Loading strategic regions",0.86);
+ if a.root().join("map/strategicregions").is_dir(){for (_,entries) in a.scripts("map/strategicregions")?{if let Some(b)=block(get(&entries,"strategic_region")){if let Some(id)=atom(get(b,"id")).and_then(|s|s.parse::<u32>().ok()){let ps=block(get(b,"provinces")).unwrap_or_default().iter().filter_map(|e|atom(Some(&e.value))?.parse::<u32>().ok()).collect();strategic_regions.insert(id,ps);}}}}
  progress("Building world indexes",0.92);
- let world=Self{provinces,states,province_state,countries,country_colors,localization,localization_ru};
+ let world=Self{provinces,states,province_state,countries,country_colors,localization,localization_ru,strategic_regions,victory_points};
  progress("World data ready",1.0);
  Ok(world)
  }
@@ -109,7 +113,7 @@ mod map_tests {
   let provinces=[([1,2,3],1u32),([4,5,6],2u32)];
   let mut map=BTreeMap::new();
   for (rgb,id) in provinces { map.insert(id,Province{id,rgb,kind:"land".into()}); }
-  let world=World{provinces:map,states:BTreeMap::new(),province_state:BTreeMap::new(),countries:BTreeMap::new(),country_colors:BTreeMap::new(),localization:BTreeMap::new(),localization_ru:BTreeMap::new()};
+  let world=World{provinces:map,states:BTreeMap::new(),province_state:BTreeMap::new(),countries:BTreeMap::new(),country_colors:BTreeMap::new(),localization:BTreeMap::new(),localization_ru:BTreeMap::new(),strategic_regions:BTreeMap::new(),victory_points:BTreeMap::new()};
   let pixels=compose_map(&world,&[[1,2,3],[4,5,6]],2,1,false,Some(1),false);
   assert_eq!(pixels.len(),8);
   assert!(pixels[0]>1 && pixels[1]>2 && pixels[2]>3);
