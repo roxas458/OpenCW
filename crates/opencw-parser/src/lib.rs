@@ -53,6 +53,12 @@ pub fn parse(s: &str) -> Result<Vec<Entry>, Error> {
                 *p += 2; Some(a.clone())
             } else { None };
             let value = match t.get(*p).map(|x| &x.1) {
+                Some(Token::Atom(a)) if key.is_some() && matches!(a.as_str(),"rgb"|"hsv"|"hsv360") && matches!(t.get(*p+1),Some((_,Token::Open))) => {
+                    *p += 2;
+                    let mut entries=block(t,p,depth+1,end)?;
+                    entries.insert(0,Entry{key:Some("__color_space".into()),value:Value::Atom(a.clone())});
+                    Value::Block(entries)
+                },
                 Some(Token::Atom(a)) => { *p += 1; Value::Atom(a.clone()) },
                 Some(Token::Open) => { *p += 1; Value::Block(block(t,p,depth+1,end)?) },
                 _ => return Err(err(*p,"expected value"))
@@ -79,3 +85,7 @@ pub fn jomini_token_count(data: &[u8]) -> Result<usize, String> {
         .map(|tape| tape.tokens().len())
         .map_err(|error| error.to_string())
 }
+
+#[cfg(test)]
+#[test]
+fn tagged_color_block(){let v=parse("color = rgb { 10 20 30 }").unwrap();assert!(matches!(&v[0].value,Value::Block(b) if b.len()==4));}
