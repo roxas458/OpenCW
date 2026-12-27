@@ -14,6 +14,7 @@ impl Assets {
  }
  pub fn script(&self, path:&Path) -> Result<Vec<Entry>> {
   let bytes=fs::read(path)?;
+  let _tokens=opencw_parser::jomini_token_count(&bytes).map_err(|e| invalid(format!("{}: Jomini: {}",path.display(),e)))?;
   let text=String::from_utf8_lossy(&bytes);
   opencw_parser::parse(&text).map_err(|e| invalid(format!("{}:{}: {}",path.display(),e.offset,e.message)).into())
  }
