@@ -3,7 +3,7 @@ mod loader;
 use std::{collections::{HashMap,HashSet},sync::{Arc,mpsc}};
 use winit::{application::ApplicationHandler,event::{WindowEvent,ElementState,MouseButton,MouseScrollDelta},event_loop::{ActiveEventLoop,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Window,WindowId}};
 struct App { pixels:Vec<u8>,source:Vec<[u8;3]>,width:u32,height:u32,ids:HashMap<[u8;3],u32>,owners:HashMap<u32,String>,state_for:HashMap<u32,u32>,world:opencw_world::World,gpu:Option<Gpu>,center:[f32;2],zoom:f32,cursor:[f64;2],drag:bool,selected:Option<u32>,political:bool,borders:bool,russian:bool,assets:opencw_assets::Assets }
-struct Gpu { window:Arc<Window>,surface:wgpu::Surface<'static>,device:wgpu::Device,queue:wgpu::Queue,config:wgpu::SurfaceConfiguration,pipeline:wgpu::RenderPipeline,group:wgpu::BindGroup,camera:wgpu::Buffer,texture:wgpu::Texture,width:u32,height:u32,ctx:egui::Context,input:egui_winit::State,renderer:egui_wgpu::Renderer,frame_ms:f32,flags:HashMap<String,Option<egui::TextureHandle>>,system:sysinfo::System,flag_tx:mpsc::Sender<(String,Result<Option<image::RgbaImage>,String>)>,flag_rx:mpsc::Receiver<(String,Result<Option<image::RgbaImage>,String>)>,pending_flags:HashSet<String> }
+struct Gpu { window:Arc<Window>,surface:wgpu::Surface<'static>,device:wgpu::Device,queue:wgpu::Queue,config:wgpu::SurfaceConfiguration,pipeline:wgpu::RenderPipeline,group:wgpu::BindGroup,camera:wgpu::Buffer,texture:wgpu::Texture,width:u32,height:u32,ctx:egui::Context,input:egui_winit::State,renderer:egui_wgpu::Renderer,frame_ms:f32,flags:HashMap<String,Option<egui::TextureHandle>>,system:sysinfo::System,last_stats:Option<std::time::Instant>,flag_tx:mpsc::Sender<(String,Result<Option<image::RgbaImage>,String>)>,flag_rx:mpsc::Receiver<(String,Result<Option<image::RgbaImage>,String>)>,pending_flags:HashSet<String> }
 impl Gpu {
  async fn new(window:Arc<Window>,w:u32,h:u32,pixels:&[u8],source:&[[u8;3]])->Result<Self,String>{
  let instance=wgpu::Instance::default();let surface=instance.create_surface(window.clone()).map_err(|e|e.to_string())?;
@@ -15,6 +15,7 @@ impl Gpu {
  let original_texture=opencw_render::upload_map(&device,&queue,w,h,&original)?;
  let original_view=original_texture.create_view(&Default::default());
  let sampler=device.create_sampler(&wgpu::SamplerDescriptor{mag_filter:wgpu::FilterMode::Nearest,min_filter:wgpu::FilterMode::Nearest,..Default::default()});
+ drop(original);
  let shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Map"),source:wgpu::ShaderSource::Wgsl(include_str!("../../opencw-render/src/map.wgsl").into())});
  let camera=device.create_buffer(&wgpu::BufferDescriptor{label:Some("Camera"),size:32,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
  let pipeline=device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("Map"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),buffers:&[],compilation_options:Default::default()},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),targets:&[Some(config.format.into())],compilation_options:Default::default()}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview:None,cache:None});
@@ -23,11 +24,11 @@ impl Gpu {
  let input=egui_winit::State::new(ctx.clone(),egui::ViewportId::ROOT,window.as_ref(),Some(window.scale_factor() as f32),None,Some(device.limits().max_texture_dimension_2d as usize));
  let renderer=egui_wgpu::Renderer::new(&device,config.format,None,1,false);
  let (flag_tx,flag_rx)=mpsc::channel();
- Ok(Self{window,surface,device,queue,config,pipeline,group,camera,texture,width:w,height:h,ctx,input,renderer,frame_ms:0.0,flags:HashMap::new(),system:sysinfo::System::new(),flag_tx,flag_rx,pending_flags:HashSet::new()})
+ Ok(Self{window,surface,device,queue,config,pipeline,group,camera,texture,width:w,height:h,ctx,input,renderer,frame_ms:0.0,flags:HashMap::new(),system:sysinfo::System::new(),last_stats:None,flag_tx,flag_rx,pending_flags:HashSet::new()})
  }
  fn request_flag(&mut self,tag:&str,root:std::path::PathBuf){
-  if self.flags.contains_key(tag)||!self.pending_flags.insert(tag.to_owned()){return;}
-  if self.flags.len()+self.pending_flags.len()>64{self.flags.clear();}
+  if tag.is_empty()||!tag.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')||self.flags.contains_key(tag)||self.pending_flags.len()>=4||!self.pending_flags.insert(tag.to_owned()){return;}
+  if self.flags.len()>=64{if let Some(key)=self.flags.keys().next().cloned(){self.flags.remove(&key);}}
   let tag=tag.to_owned();let tx=self.flag_tx.clone();
   std::thread::spawn(move||{
    let result=(||->Result<Option<image::RgbaImage>,String>{
@@ -45,8 +46,8 @@ impl Gpu {
  let [sx,sy]=camera_scale(view,map_aspect,zoom);
  let rgb=selected.unwrap_or([0;3]);let bytes:[f32;8]=[center[0],center[1],sx,sy,rgb[0] as f32/255.0,rgb[1] as f32/255.0,rgb[2] as f32/255.0,if selected.is_some(){1.0}else{0.0}];let raw:Vec<u8>=bytes.iter().flat_map(|v|v.to_le_bytes()).collect();self.queue.write_buffer(&self.camera,0,&raw);
  }
- fn draw(&mut self,selected:Option<&ui::ProvincePanel>,russian:bool,loading:Option<(&str,f32)>)->Result<(),wgpu::SurfaceError>{let start=std::time::Instant::now();while let Ok((tag,result))=self.flag_rx.try_recv(){self.pending_flags.remove(&tag);let texture=match result{Ok(Some(img))=>{let size=[img.width() as usize,img.height() as usize];Some(self.ctx.load_texture(format!("flag_{tag}"),egui::ColorImage::from_rgba_unmultiplied(size,img.as_raw()),egui::TextureOptions::LINEAR))},Ok(None)=>None,Err(e)=>{eprintln!("Flag {tag}: {e}");None}};self.flags.insert(tag,texture);}let frame=self.surface.get_current_texture()?;let view=frame.texture.create_view(&Default::default());let mut enc=self.device.create_command_encoder(&Default::default());{let mut p=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:None,color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None});p.set_pipeline(&self.pipeline);p.set_bind_group(0,&self.group,&[]);p.draw(0..3,0..1);}let raw=self.input.take_egui_input(&self.window);
- self.system.refresh_cpu_usage();self.system.refresh_memory();
+ fn draw(&mut self,selected:Option<&ui::ProvincePanel>,russian:bool,loading:Option<(&str,f32)>)->Result<(),wgpu::SurfaceError>{let start=std::time::Instant::now();while let Ok((tag,result))=self.flag_rx.try_recv(){self.pending_flags.remove(&tag);let texture=match result{Ok(Some(img))=>{let size=[img.width() as usize,img.height() as usize];Some(self.ctx.load_texture(format!("flag_{tag}"),egui::ColorImage::from_rgba_unmultiplied(size,img.as_raw()),egui::TextureOptions::LINEAR))},Ok(None)=>None,Err(e)=>{eprintln!("Flag {tag}: {e}");None}};if self.flags.len()>=64{if let Some(key)=self.flags.keys().next().cloned(){self.flags.remove(&key);}}self.flags.insert(tag,texture);}let frame=self.surface.get_current_texture()?;let view=frame.texture.create_view(&Default::default());let mut enc=self.device.create_command_encoder(&Default::default());{let mut p=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:None,color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None});p.set_pipeline(&self.pipeline);p.set_bind_group(0,&self.group,&[]);p.draw(0..3,0..1);}let raw=self.input.take_egui_input(&self.window);
+ if self.last_stats.is_none_or(|t|t.elapsed()>=std::time::Duration::from_secs(1)){self.system.refresh_cpu_usage();self.system.refresh_memory();self.last_stats=Some(std::time::Instant::now());}
  let stats=ui::RuntimeStats{frame_ms:self.frame_ms,cpu_usage:self.system.global_cpu_usage(),ram_used:self.system.used_memory(),ram_total:self.system.total_memory(),cpu_threads:std::thread::available_parallelism().map(|n|n.get()).unwrap_or(1),map_bytes:u64::from(self.width)*u64::from(self.height)*3,texture_bytes:u64::from(self.width)*u64::from(self.height)*8};
  let output=self.ctx.run(raw,|ctx|{if let Some((stage,progress))=loading{ui::draw_loading(ctx,stage,progress,russian);}else{ui::draw_side_panel(ctx,selected,stats,russian);}});
  self.input.handle_platform_output(&self.window,output.platform_output);
