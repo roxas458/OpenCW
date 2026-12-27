@@ -3,7 +3,7 @@ use rayon::prelude::*;
 use opencw_assets::{Assets,Province,Result};
 use opencw_parser::{Entry,Value};
 #[derive(Debug)] pub struct State {pub id:u32,pub provinces:Vec<u32>,pub owner:Option<String>}
-pub struct World {pub provinces:BTreeMap<u32,Province>,pub states:BTreeMap<u32,State>,pub province_state:BTreeMap<u32,u32>,pub countries:BTreeMap<String,String>,pub country_colors:BTreeMap<String,[u8;3]>,pub localization:BTreeMap<String,String>,pub localization_ru:BTreeMap<String,String>,pub strategic_regions:BTreeMap<u32,Vec<u32>>,pub victory_points:BTreeMap<u32,u32>,pub adjacencies:Vec<opencw_assets::Adjacency>,pub ideologies:BTreeMap<String,String>}
+pub struct World {pub provinces:BTreeMap<u32,Province>,pub states:BTreeMap<u32,State>,pub province_state:BTreeMap<u32,u32>,pub countries:BTreeMap<String,String>,pub country_colors:BTreeMap<String,[u8;3]>,pub localization:BTreeMap<String,String>,pub localization_ru:BTreeMap<String,String>,pub strategic_regions:BTreeMap<u32,Vec<u32>>,pub victory_points:BTreeMap<u32,u32>,pub adjacencies:Vec<opencw_assets::Adjacency>,pub ideologies:BTreeMap<String,String>,pub neighbors:BTreeMap<u32,Vec<u32>>}
 fn get<'a>(e:&'a [Entry],k:&str)->Option<&'a Value>{e.iter().find(|x|x.key.as_deref()==Some(k)).map(|x|&x.value)}
 fn block(v:Option<&Value>)->Option<&[Entry]>{match v {Some(Value::Block(b))=>Some(b),_=>None}}
 fn atom(v:Option<&Value>)->Option<&str>{match v{Some(Value::Atom(a))=>Some(a),_=>None}}
@@ -75,7 +75,7 @@ impl World {
  if let Some(p)=politics{ideologies.insert(tag.to_owned(),p.to_owned());}
  }}
  progress("Building world indexes",0.92);
- let world=Self{provinces,states,province_state,countries,country_colors,localization,localization_ru,strategic_regions,victory_points,adjacencies,ideologies};
+ let world=Self{provinces,states,province_state,countries,country_colors,localization,localization_ru,strategic_regions,victory_points,adjacencies,ideologies,neighbors:BTreeMap::new()};
  progress("World data ready",1.0);
  Ok(world)
  }
@@ -126,7 +126,7 @@ mod map_tests {
   let provinces=[([1,2,3],1u32),([4,5,6],2u32)];
   let mut map=BTreeMap::new();
   for (rgb,id) in provinces { map.insert(id,Province{id,rgb,kind:"land".into()}); }
-  let world=World{provinces:map,states:BTreeMap::new(),province_state:BTreeMap::new(),countries:BTreeMap::new(),country_colors:BTreeMap::new(),localization:BTreeMap::new(),localization_ru:BTreeMap::new(),strategic_regions:BTreeMap::new(),victory_points:BTreeMap::new(),adjacencies:Vec::new(),ideologies:BTreeMap::new()};
+  let world=World{provinces:map,states:BTreeMap::new(),province_state:BTreeMap::new(),countries:BTreeMap::new(),country_colors:BTreeMap::new(),localization:BTreeMap::new(),localization_ru:BTreeMap::new(),strategic_regions:BTreeMap::new(),victory_points:BTreeMap::new(),adjacencies:Vec::new(),ideologies:BTreeMap::new(),neighbors:BTreeMap::new()};
   let pixels=compose_map(&world,&[[1,2,3],[4,5,6]],2,1,false,Some(1),false);
   assert_eq!(pixels.len(),8);
   assert!(pixels[0]>1 && pixels[1]>2 && pixels[2]>3);
@@ -156,7 +156,7 @@ impl World {
    state_id,
    state_name:state_id.map(|sid|name(format!("STATE_{sid}"))).unwrap_or_else(||"Unknown".into()),
    owner_tag:owner.map(str::to_owned),
-   owner_name:owner.map(|tag|name(tag.to_owned())).unwrap_or_else(||"Unowned".into()),
+   owner_name:owner.map(|tag|self.ideologies.get(tag).and_then(|i|self.localized_name(&format!("{tag}_{i}"),russian)).or_else(||self.localized_name(tag,russian)).unwrap_or(tag).to_owned()).unwrap_or_else(||"Unowned".into()),
    province_type:province.kind.clone(),
   })
  }
