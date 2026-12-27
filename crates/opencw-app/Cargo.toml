@@ -1,0 +1,10 @@
+[package]
+name = "opencw-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+opencw-assets = { path = "../opencw-assets" }
+opencw-world = { path = "../opencw-world" }
+opencw-render = { path = "../opencw-render" }
+pollster = "0.4"
