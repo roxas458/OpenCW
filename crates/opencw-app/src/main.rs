@@ -45,10 +45,10 @@ impl Gpu {
  let [sx,sy]=camera_scale(view,map_aspect,zoom);
  let rgb=selected.unwrap_or([0;3]);let bytes:[f32;8]=[center[0],center[1],sx,sy,rgb[0] as f32/255.0,rgb[1] as f32/255.0,rgb[2] as f32/255.0,if selected.is_some(){1.0}else{0.0}];let raw:Vec<u8>=bytes.iter().flat_map(|v|v.to_le_bytes()).collect();self.queue.write_buffer(&self.camera,0,&raw);
  }
- fn draw(&mut self,selected:Option<&ui::ProvincePanel>,russian:bool)->Result<(),wgpu::SurfaceError>{let start=std::time::Instant::now();while let Ok((tag,result))=self.flag_rx.try_recv(){self.pending_flags.remove(&tag);let texture=match result{Ok(Some(img))=>{let size=[img.width() as usize,img.height() as usize];Some(self.ctx.load_texture(format!("flag_{tag}"),egui::ColorImage::from_rgba_unmultiplied(size,img.as_raw()),egui::TextureOptions::LINEAR))},Ok(None)=>None,Err(e)=>{eprintln!("Flag {tag}: {e}");None}};self.flags.insert(tag,texture);}let frame=self.surface.get_current_texture()?;let view=frame.texture.create_view(&Default::default());let mut enc=self.device.create_command_encoder(&Default::default());{let mut p=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:None,color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None});p.set_pipeline(&self.pipeline);p.set_bind_group(0,&self.group,&[]);p.draw(0..3,0..1);}let raw=self.input.take_egui_input(&self.window);
+ fn draw(&mut self,selected:Option<&ui::ProvincePanel>,russian:bool,loading:Option<(&str,f32)>)->Result<(),wgpu::SurfaceError>{let start=std::time::Instant::now();while let Ok((tag,result))=self.flag_rx.try_recv(){self.pending_flags.remove(&tag);let texture=match result{Ok(Some(img))=>{let size=[img.width() as usize,img.height() as usize];Some(self.ctx.load_texture(format!("flag_{tag}"),egui::ColorImage::from_rgba_unmultiplied(size,img.as_raw()),egui::TextureOptions::LINEAR))},Ok(None)=>None,Err(e)=>{eprintln!("Flag {tag}: {e}");None}};self.flags.insert(tag,texture);}let frame=self.surface.get_current_texture()?;let view=frame.texture.create_view(&Default::default());let mut enc=self.device.create_command_encoder(&Default::default());{let mut p=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:None,color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None});p.set_pipeline(&self.pipeline);p.set_bind_group(0,&self.group,&[]);p.draw(0..3,0..1);}let raw=self.input.take_egui_input(&self.window);
  self.system.refresh_cpu_usage();self.system.refresh_memory();
  let stats=ui::RuntimeStats{frame_ms:self.frame_ms,cpu_usage:self.system.global_cpu_usage(),ram_used:self.system.used_memory(),ram_total:self.system.total_memory(),cpu_threads:std::thread::available_parallelism().map(|n|n.get()).unwrap_or(1),map_bytes:u64::from(self.width)*u64::from(self.height)*3,texture_bytes:u64::from(self.width)*u64::from(self.height)*8};
- let output=self.ctx.run(raw,|ctx|ui::draw_side_panel(ctx,selected,stats,russian));
+ let output=self.ctx.run(raw,|ctx|{if let Some((stage,progress))=loading{ui::draw_loading(ctx,stage,progress,russian);}else{ui::draw_side_panel(ctx,selected,stats,russian);}});
  self.input.handle_platform_output(&self.window,output.platform_output);
  let jobs=self.ctx.tessellate(output.shapes,output.pixels_per_point);
  let screen=egui_wgpu::ScreenDescriptor{size_in_pixels:[self.config.width,self.config.height],pixels_per_point:output.pixels_per_point};
@@ -75,6 +75,7 @@ impl App {
  }
 }
 impl ApplicationHandler for App {
+ fn about_to_wait(&mut self,el:&ActiveEventLoop){if let Some(g)=self.gpu.as_ref(){g.window.request_redraw();}el.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(std::time::Instant::now()+std::time::Duration::from_millis(250)));}
  fn resumed(&mut self,el:&ActiveEventLoop){if self.gpu.is_some(){return;}let result=el.create_window(Window::default_attributes().with_title("OpenCW 0.1.0").with_inner_size(winit::dpi::LogicalSize::new(1280,720))).map_err(|e|e.to_string()).and_then(|w|pollster::block_on(Gpu::new(Arc::new(w),self.width,self.height,&self.pixels,&self.source)));match result{Ok(g)=>{self.gpu=Some(g);self.pixels.clear();self.pixels.shrink_to_fit();self.redraw();},Err(e)=>{eprintln!("{e}");el.exit();}}}
  fn window_event(&mut self,el:&ActiveEventLoop,id:WindowId,event:WindowEvent){if self.gpu.as_ref().is_none_or(|g|id!=g.window.id()){return;}if let Some(g)=self.gpu.as_mut(){let response=g.input.on_window_event(&g.window,&event);if response.repaint{g.window.request_redraw();}if response.consumed && matches!(&event,WindowEvent::MouseInput{..}|WindowEvent::MouseWheel{..}|WindowEvent::CursorMoved{..}|WindowEvent::KeyboardInput{..}){self.drag=false;return;}}match event{
  WindowEvent::CloseRequested=>el.exit(),
@@ -89,13 +90,52 @@ impl ApplicationHandler for App {
  if !g.flags.contains_key(&p.tag){g.request_flag(&p.tag,self.assets.root().to_path_buf());}
  p.flag=g.flags.get(&p.tag).and_then(|f|f.as_ref()).map(|f|f.id());
  }}
- if let Err(e)=g.draw(panel.as_ref(),self.russian){match e{wgpu::SurfaceError::Lost|wgpu::SurfaceError::Outdated=>{g.surface.configure(&g.device,&g.config);g.window.request_redraw();},wgpu::SurfaceError::OutOfMemory=>el.exit(),_=>eprintln!("{e}")}}}},
+ if let Err(e)=g.draw(panel.as_ref(),self.russian,None){match e{wgpu::SurfaceError::Lost|wgpu::SurfaceError::Outdated=>{g.surface.configure(&g.device,&g.config);g.window.request_redraw();},wgpu::SurfaceError::OutOfMemory=>el.exit(),_=>eprintln!("{e}")}}}},
  _=>{}
  }}
 }
 fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
+struct Startup {root:Option<std::path::PathBuf>,task:Option<loader::WorldLoadTask>,gpu:Option<Gpu>,app:Option<App>,stage:String,progress:f32,error:Option<String>}
+impl ApplicationHandler for Startup {
+ fn resumed(&mut self,el:&ActiveEventLoop){
+  if self.app.is_some()||self.gpu.is_some(){return;}
+  let result=el.create_window(Window::default_attributes().with_title("OpenCW 0.1.0").with_inner_size(winit::dpi::LogicalSize::new(1280,720))).map_err(|e|e.to_string()).and_then(|w|pollster::block_on(Gpu::new(Arc::new(w),1,1,&[0,0,0,255],&[[0,0,0]])));
+  match result{Ok(g)=>{self.gpu=Some(g);if let Some(root)=self.root.take(){self.task=Some(loader::WorldLoadTask::start(root));}},Err(e)=>{eprintln!("{e}");el.exit();}}
+ }
+ fn about_to_wait(&mut self,el:&ActiveEventLoop){
+  if let Some(app)=self.app.as_mut(){app.about_to_wait(el);return;}
+  if let Some(task)=self.task.as_ref(){
+   if let Some(p)=task.try_progress(){self.stage=p.stage;self.progress=p.fraction;}
+   if let Some(result)=task.try_result(){self.task=None;match result{
+    Ok(data)=>{
+     let ids=data.world.color_index();let owners=data.world.states.values().filter_map(|s|s.owner.as_ref().map(|o|(s.id,o.clone()))).collect();let state_for=data.world.province_state.iter().map(|(p,s)|(*p,*s)).collect();
+     let window=self.gpu.as_ref().unwrap().window.clone();
+     match pollster::block_on(Gpu::new(window,data.width,data.height,&data.pixels,&data.source)){
+      Ok(g)=>{self.gpu=None;let mut app=App{pixels:Vec::new(),source:data.source,width:data.width,height:data.height,ids,owners,state_for,world:data.world,gpu:Some(g),center:[0.5,0.5],zoom:1.0,cursor:[0.0,0.0],drag:false,selected:None,political:true,borders:true,russian:false,assets:data.assets};app.redraw();self.app=Some(app);return;},
+      Err(e)=>self.error=Some(e)
+     }
+    },Err(e)=>self.error=Some(e)
+   }}
+  }
+  if let Some(g)=self.gpu.as_ref(){g.window.request_redraw();}
+  el.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(std::time::Instant::now()+std::time::Duration::from_millis(50)));
+ }
+ fn window_event(&mut self,el:&ActiveEventLoop,id:WindowId,event:WindowEvent){
+  if let Some(app)=self.app.as_mut(){app.window_event(el,id,event);return;}
+  let Some(g)=self.gpu.as_mut() else{return;};if id!=g.window.id(){return;}
+  g.input.on_window_event(&g.window,&event);
+  match event{
+   WindowEvent::CloseRequested=>{self.task=None;el.exit();},
+   WindowEvent::KeyboardInput{event,..} if event.state==ElementState::Pressed&&event.physical_key==PhysicalKey::Code(KeyCode::Escape)=>{self.task=None;el.exit();},
+   WindowEvent::Resized(s) if s.width>0&&s.height>0=>{g.config.width=s.width;g.config.height=s.height;g.surface.configure(&g.device,&g.config);},
+   WindowEvent::RedrawRequested=>{let stage=self.error.as_deref().unwrap_or(&self.stage);if let Err(e)=g.draw(None,false,Some((stage,self.progress))){match e{wgpu::SurfaceError::Lost|wgpu::SurfaceError::Outdated=>g.surface.configure(&g.device,&g.config),wgpu::SurfaceError::OutOfMemory=>el.exit(),_=>{}}}},
+   _=>{}
+  }
+ }
+}
 fn run()->Result<(),Box<dyn std::error::Error+Send+Sync>>{
- let root=std::path::PathBuf::from(std::env::args_os().nth(1).ok_or("Usage: opencw-app <HOI4 directory>")?);let assets=opencw_assets::Assets::open(&root)?;let world=opencw_world::World::load(&assets)?;let map=opencw_assets::Assets::map_image_async(assets.root().to_path_buf()).join().map_err(|_|"Map loading worker panicked")??;let(width,height)=map.dimensions();let source:Vec<[u8;3]>=map.pixels().map(|p|p.0).collect();let ids=world.color_index();let owners=world.states.values().filter_map(|s|s.owner.as_ref().map(|o|(s.id,o.clone()))).collect();let state_for=world.province_state.iter().map(|(p,s)|(*p,*s)).collect();let pixels=opencw_world::compose_map(&world,&source,width,height,true,None,true);EventLoop::new()?.run_app(&mut App{pixels,source,width,height,ids,owners,state_for,world,gpu:None,center:[0.5,0.5],zoom:1.0,cursor:[0.0,0.0],drag:false,selected:None,political:true,borders:true,russian:false,assets})?;Ok(())
+ let root=std::path::PathBuf::from(std::env::args_os().nth(1).ok_or("Usage: opencw-app <HOI4 directory>")?);
+ EventLoop::new()?.run_app(&mut Startup{root:Some(root),task:None,gpu:None,app:None,stage:"Starting OpenCW".into(),progress:0.0,error:None})?;Ok(())
 }
 
 fn camera_scale(view:f32,map:f32,zoom:f32)->[f32;2]{
