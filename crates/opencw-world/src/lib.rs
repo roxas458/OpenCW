@@ -8,6 +8,24 @@ fn get<'a>(e:&'a [Entry],k:&str)->Option<&'a Value>{e.iter().find(|x|x.key.as_de
 fn block(v:Option<&Value>)->Option<&[Entry]>{match v {Some(Value::Block(b))=>Some(b),_=>None}}
 fn atom(v:Option<&Value>)->Option<&str>{match v{Some(Value::Atom(a))=>Some(a),_=>None}}
 fn bad(s:&str)->std::io::Error{std::io::Error::new(std::io::ErrorKind::InvalidData,s)}
+fn rgb_color(v:Option<&Value>)->Option<[u8;3]>{
+ let entries=block(v)?;
+ if let Some(space)=atom(get(entries,"__color_space")){if space!="rgb"{return None;}}
+ let values:Vec<u8>=entries.iter().filter(|e|e.key.is_none()).map(|e|atom(Some(&e.value))?.parse().ok()).collect::<Option<Vec<_>>>()?;
+ values.try_into().ok()
+}
+fn history_owner(history:&[Entry],date:(u32,u32,u32))->Option<String>{
+ let mut owner=atom(get(history,"owner")).map(str::to_owned);
+ let mut dated=Vec::new();
+ for e in history{
+  let Some(key)=e.key.as_deref() else{continue};
+  let parts:Vec<_>=key.split('.').filter_map(|s|s.parse::<u32>().ok()).collect();
+  if let [y,m,d]=parts.as_slice(){if (*y,*m,*d)<=date{dated.push(((*y,*m,*d),&e.value));}}
+ }
+ dated.sort_by_key(|e|e.0);
+ for (_,v) in dated{if let Some(tag)=block(Some(v)).and_then(|b|atom(get(b,"owner"))){owner=Some(tag.to_owned());}}
+ owner
+}
 impl World {
  pub fn load(a:&Assets)->Result<Self>{Self::load_with_progress(a,|_,_|{})}
  pub fn load_with_progress<F:FnMut(&'static str,f32)>(a:&Assets,mut progress:F)->Result<Self>{
@@ -21,16 +39,16 @@ impl World {
  for (path,entries) in a.scripts("common/countries")? {
  let file=path.file_name().and_then(|x|x.to_str()).unwrap_or("");
  let tag=countries.iter().find(|(_,mapped)| mapped.ends_with(file)).map(|(tag,_)|tag.clone());
- if let (Some(tag),Some(Value::Block(rgb)))=(tag,get(&entries,"color")) {
- let vals:Vec<u8>=rgb.iter().filter_map(|x|atom(Some(&x.value)).and_then(|v|v.parse().ok())).collect();
- if vals.len()>=3 {country_colors.insert(tag,[vals[0],vals[1],vals[2]]);}
+ if let Some(tag)=tag {if let Some(rgb)=rgb_color(get(&entries,"color")){country_colors.insert(tag,rgb);}}
+ if file.eq_ignore_ascii_case("colors.txt"){
+ for e in &entries{if let (Some(tag),Some(b))=(e.key.as_ref(),block(Some(&e.value))){if let Some(rgb)=rgb_color(get(b,"color")){country_colors.insert(tag.clone(),rgb);}}}
  }
  }
  progress("Loading state history",0.68);
  for (_,entries) in a.scripts("history/states")? {
  let s=block(get(&entries,"state")).ok_or_else(||bad("missing state block"))?;
  let id=atom(get(s,"id")).ok_or_else(||bad("missing state id"))?.parse::<u32>()?;
- let owner=block(get(s,"history")).and_then(|h|atom(get(h,"owner"))).map(str::to_owned);
+ let owner=block(get(s,"history")).and_then(|h|history_owner(h,(1936,1,1)));
  let mut ps=Vec::new();
  for e in block(get(s,"provinces")).ok_or_else(||bad("missing provinces"))? {
  let p=atom(Some(&e.value)).ok_or_else(||bad("invalid province"))?.parse::<u32>()?;
@@ -126,3 +144,7 @@ impl World {
   })
  }
 }
+
+#[cfg(test)]
+#[test]
+fn dated_ownership(){let e=opencw_parser::parse("owner=AAA 1939.1.1={owner=CCC} 1935.1.1={owner=BBB}").unwrap();assert_eq!(history_owner(&e,(1936,1,1)).as_deref(),Some("BBB"));}
