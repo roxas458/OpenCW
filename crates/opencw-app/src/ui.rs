@@ -1,6 +1,6 @@
 use egui::{Color32,Context,RichText};
 #[derive(Clone,Debug,Default)]
-pub struct ProvincePanel { pub id:u32,pub province:String,pub state:String,pub country:String,pub tag:String,pub kind:String,pub flag:Option<egui::TextureId> }
+pub struct ProvincePanel { pub id:u32,pub province:String,pub state:String,pub country:String,pub tag:String,pub kind:String,pub flag:Option<egui::TextureId>,pub victory_points:u32 }
 #[derive(Clone,Copy,Debug,Default)]
 pub struct RuntimeStats { pub frame_ms:f32,pub cpu_threads:usize,pub map_bytes:u64,pub texture_bytes:u64,pub cpu_usage:f32,pub ram_used:u64,pub ram_total:u64 }
 pub fn draw_side_panel(ctx:&Context,selected:Option<&ProvincePanel>,stats:RuntimeStats,russian:bool){
@@ -14,6 +14,7 @@ pub fn draw_side_panel(ctx:&Context,selected:Option<&ProvincePanel>,stats:Runtim
     ui.label(if russian{"Провинция"}else{"Province"});ui.label(format!("{} ({})",p.province,p.id));ui.end_row();
     ui.label(if russian{"Регион"}else{"State"});ui.label(&p.state);ui.end_row();
     ui.label(if russian{"Тип"}else{"Type"});ui.label(&p.kind);ui.end_row();
+    ui.label(if russian{"Победные очки"}else{"Victory points"});ui.label(p.victory_points.to_string());ui.end_row();
    });
   } else {ui.colored_label(Color32::GRAY,if russian{"Выберите провинцию на карте"}else{"Select a province on the map"});}
   ui.separator();ui.collapsing(if russian{"Производительность"}else{"Performance"},|ui|{
