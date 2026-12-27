@@ -37,6 +37,16 @@ impl Assets {
   for path in files{let bytes=fs::read(path)?;let text=String::from_utf8_lossy(&bytes);result.extend(parse_localization(&text));}
   Ok(result)
  }
+
+ pub fn flag_image(&self,tag:&str)->Result<Option<image::RgbaImage>>{
+  if tag.is_empty() || !tag.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_'){return Ok(None);}
+  for ext in ["tga","dds","png"] {let path=self.root.join("gfx/flags").join(format!("{tag}.{ext}"));if path.is_file(){return Ok(Some(image::ImageReader::open(path)?.with_guessed_format()?.decode()?.to_rgba8()));}}
+  Ok(None)
+ }
+ pub fn map_image_async(root:PathBuf)->std::thread::JoinHandle<Result<image::RgbImage>>{
+  std::thread::spawn(move||{let path=root.join("map/provinces.bmp");Ok(image::ImageReader::open(path)?.with_guessed_format()?.decode()?.to_rgb8())})
+ }
+ pub fn root(&self)->&Path{&self.root}
  pub fn map_image(&self)->Result<image::RgbImage> {
   Ok(image::ImageReader::open(self.root.join("map/provinces.bmp"))?.with_guessed_format()?.decode()?.to_rgb8())
  }
