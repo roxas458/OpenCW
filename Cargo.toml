@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["crates/opencw-core", "crates/opencw-parser", "crates/opencw-assets", "crates/opencw-world", "crates/opencw-render", "crates/opencw-simulation", "crates/opencw-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+rayon = "1.10"
+wgpu = "24"
