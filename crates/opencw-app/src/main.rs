@@ -88,20 +88,21 @@ impl ApplicationHandler for App {
  WindowEvent::KeyboardInput{event,..} if event.state==ElementState::Pressed=>{if let PhysicalKey::Code(code)=event.physical_key{match code{KeyCode::Home=>{self.center=[0.5,0.5];self.zoom=1.0;self.redraw();},KeyCode::F1=>{self.political=true;self.refresh_map();},KeyCode::F2=>{self.political=false;self.refresh_map();},KeyCode::F3=>{self.borders=!self.borders;self.refresh_map();},KeyCode::F4=>{self.russian=!self.russian;self.redraw();if let Some(id)=self.selected{let owner=self.state_for.get(&id).and_then(|s|self.owners.get(s)).map(String::as_str).unwrap_or("Unowned");let state=self.state_for.get(&id).copied().unwrap_or(0);let pn=self.world.localized_name(&format!("PROV_{id}"),self.russian).unwrap_or("Unknown province");let sn=self.world.localized_name(&format!("STATE_{state}"),self.russian).unwrap_or("Unknown state");let cn=self.world.localized_name(owner,self.russian).unwrap_or(owner);if let Some(g)=&self.gpu{g.window.set_title(&format!("OpenCW | {pn} ({id}) | {sn} | {cn}"));}}},_=>{}}}},
  WindowEvent::RedrawRequested=>{let mut panel=self.selected.and_then(|id|self.world.province_info(id,self.russian)).map(|p|ui::ProvincePanel{id:p.province_id,province:p.province_name,state:p.state_name,country:p.owner_name,tag:p.owner_tag.unwrap_or_default(),kind:p.province_type,flag:None});if let Some(g)=&mut self.gpu{
  if let Some(p)=panel.as_mut(){if !p.tag.is_empty(){
- if !g.flags.contains_key(&p.tag){g.request_flag(&p.tag,self.assets.root().to_path_buf());}
- p.flag=g.flags.get(&p.tag).and_then(|f|f.as_ref()).map(|f|f.id());
+ let flag_key=self.world.ideologies.get(&p.tag).map(|i|format!("{}_{}",p.tag,i)).unwrap_or_else(||p.tag.clone());
+ if !g.flags.contains_key(&flag_key){g.request_flag(&flag_key,self.assets.root().to_path_buf());}
+ p.flag=g.flags.get(&flag_key).and_then(|f|f.as_ref()).map(|f|f.id());
  }}
  if let Err(e)=g.draw(panel.as_ref(),self.russian,None){match e{wgpu::SurfaceError::Lost|wgpu::SurfaceError::Outdated=>{g.surface.configure(&g.device,&g.config);g.window.request_redraw();},wgpu::SurfaceError::OutOfMemory=>el.exit(),_=>eprintln!("{e}")}}}},
  _=>{}
  }}
 }
 fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
-struct Startup {root:Option<std::path::PathBuf>,task:Option<loader::WorldLoadTask>,gpu:Option<Gpu>,app:Option<App>,stage:String,progress:f32,error:Option<String>}
+struct Startup {date:(u32,u32,u32),root:Option<std::path::PathBuf>,task:Option<loader::WorldLoadTask>,gpu:Option<Gpu>,app:Option<App>,stage:String,progress:f32,error:Option<String>}
 impl ApplicationHandler for Startup {
  fn resumed(&mut self,el:&ActiveEventLoop){
   if self.app.is_some()||self.gpu.is_some(){return;}
   let result=el.create_window(Window::default_attributes().with_title("OpenCW 0.1.0").with_inner_size(winit::dpi::LogicalSize::new(1280,720))).map_err(|e|e.to_string()).and_then(|w|pollster::block_on(Gpu::new(Arc::new(w),1,1,&[0,0,0,255],&[[0,0,0]])));
-  match result{Ok(g)=>{self.gpu=Some(g);if let Some(root)=self.root.take(){self.task=Some(loader::WorldLoadTask::start(root));}},Err(e)=>{eprintln!("{e}");el.exit();}}
+  match result{Ok(g)=>{self.gpu=Some(g);if let Some(root)=self.root.take(){self.task=Some(loader::WorldLoadTask::start(root,self.date));}},Err(e)=>{eprintln!("{e}");el.exit();}}
  }
  fn about_to_wait(&mut self,el:&ActiveEventLoop){
   if let Some(app)=self.app.as_mut(){app.about_to_wait(el);return;}
@@ -136,7 +137,7 @@ impl ApplicationHandler for Startup {
 }
 fn run()->Result<(),Box<dyn std::error::Error+Send+Sync>>{
  let root=std::path::PathBuf::from(std::env::args_os().nth(1).ok_or("Usage: opencw-app <HOI4 directory>")?);
- EventLoop::new()?.run_app(&mut Startup{root:Some(root),task:None,gpu:None,app:None,stage:"Starting OpenCW".into(),progress:0.0,error:None})?;Ok(())
+ EventLoop::new()?.run_app(&mut Startup{date:match std::env::args().nth(2).as_deref(){Some("1939")=>(1939,8,14),_=>(1936,1,1)},root:Some(root),task:None,gpu:None,app:None,stage:"Starting OpenCW".into(),progress:0.0,error:None})?;Ok(())
 }
 
 fn camera_scale(view:f32,map:f32,zoom:f32)->[f32;2]{
