@@ -54,7 +54,7 @@ impl World {
 /// Build an RGBA map from province RGB pixels. Borders are detected by comparing
 /// neighboring province IDs; selection is highlighted without modifying source data.
 pub fn compose_map(world:&World, source:&[[u8;3]], width:u32, height:u32, political:bool, selected:Option<u32>, borders:bool)->Vec<u8>{
- let ids=world.color_index();let palette=world.political_palette();let w=width as usize;let h=height as usize;
+ let ids=world.color_index();let palette=world.political_palette();let w=width as usize;let h=height as usize;\n if w.checked_mul(h)!=Some(source.len()){return Vec::new();}
  let mut out=Vec::with_capacity(source.len()*4);
  for y in 0..h { for x in 0..w {
   let i=y*w+x;let id=ids.get(&source[i]).copied().unwrap_or(0);
