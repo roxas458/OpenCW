@@ -48,3 +48,20 @@ pub fn parse_definitions(text:&str)->Result<Vec<Province>> {
  Ok(out)
 }
 #[cfg(test)] mod tests { use super::*; #[test] fn definitions(){assert_eq!(parse_definitions("1;10;20;30;land").unwrap()[0].rgb,[10,20,30]);assert!(parse_definitions("1;999;0;0;land").is_err());} }
+
+/// Parse Paradox localization YAML rows (key:version "text") into a key/value table.
+pub fn parse_localization(input:&str)->std::collections::BTreeMap<String,String>{
+ let mut out=std::collections::BTreeMap::new();
+ for raw in input.lines(){
+  let line=raw.trim_start_matches('\u{feff}').trim();
+  if line.is_empty() || line.starts_with('#') || line.starts_with("l_"){continue;}
+  let Some((key,rest))=line.split_once(':') else{continue};
+  let value=rest.trim().trim_start_matches(|c:char|c.is_ascii_digit()).trim_start_matches(':').trim();
+  if let Some(value)=value.strip_prefix('"'){
+   let mut decoded=String::new();let mut chars=value.chars();let mut escaped=false;
+   for ch in chars.by_ref(){if escaped{decoded.push(match ch{'n'=>'\n','t'=>'\t',other=>other});escaped=false;}else if ch=='\\'{escaped=true;}else if ch=='"'{break;}else{decoded.push(ch);}}
+   out.insert(key.trim().to_owned(),decoded);
+  }
+ }
+ out
+}
