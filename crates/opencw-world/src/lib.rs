@@ -66,3 +66,18 @@ pub fn compose_map(world:&World, source:&[[u8;3]], width:u32, height:u32, politi
  }}
  out
 }
+
+#[cfg(test)]
+mod map_tests {
+ use super::*;
+ #[test]
+ fn composes_rgba_and_selection() {
+  let provinces=[([1,2,3],1u32),([4,5,6],2u32)];
+  let mut map=BTreeMap::new();
+  for (rgb,id) in provinces { map.insert(id,Province{id,rgb,kind:"land".into()}); }
+  let world=World{provinces:map,states:BTreeMap::new(),province_state:BTreeMap::new(),countries:BTreeMap::new(),country_colors:BTreeMap::new()};
+  let pixels=compose_map(&world,&[[1,2,3],[4,5,6]],2,1,false,Some(1),false);
+  assert_eq!(pixels.len(),8);
+  assert!(pixels[0]>1 && pixels[1]>2 && pixels[2]>3);
+ }
+}
