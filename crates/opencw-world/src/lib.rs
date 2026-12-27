@@ -28,3 +28,18 @@ impl World {
  }
  pub fn owner(&self,p:u32)->Option<&str>{self.states.get(self.province_state.get(&p)?)?.owner.as_deref()}
 }
+
+impl World {
+ pub fn color_index(&self)->std::collections::HashMap<[u8;3],u32>{
+ self.provinces.values().map(|p|(p.rgb,p.id)).collect()
+ }
+ pub fn political_palette(&self)->std::collections::HashMap<[u8;3],[u8;3]>{
+ self.provinces.values().map(|p|{
+ let color=if p.kind=="sea" || p.kind=="lake" {[35,65,95]} else if let Some(tag)=self.owner(p.id){
+ let hash=tag.bytes().fold(2166136261u32,|h,b|(h^u32::from(b)).wrapping_mul(16777619));
+ [70+(hash&127) as u8,70+((hash>>8)&127) as u8,70+((hash>>16)&127) as u8]
+ }else{[100,100,100]};
+ (p.rgb,color)
+ }).collect()
+ }
+}
