@@ -71,3 +71,11 @@ mod tests {
     #[test] fn duplicate() { assert_eq!(parse("a=1 a=2").unwrap().len(),2); }
     #[test] fn malformed() { for s in ["a={","a=","}","a=\"bad"] { assert!(parse(s).is_err()); } }
 }
+
+/// Parse a Clausewitz text document with Jomini's token tape parser.
+/// The custom AST parser remains available for OpenCW-specific diagnostics.
+pub fn jomini_token_count(data: &[u8]) -> Result<usize, String> {
+    jomini::TextTape::from_slice(data)
+        .map(|tape| tape.tokens().len())
+        .map_err(|error| error.to_string())
+}
