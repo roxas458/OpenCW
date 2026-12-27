@@ -6,7 +6,7 @@ pub struct LoadProgress { pub stage:String,pub fraction:f32 }
 pub struct LoadedGameData { pub assets:Assets,pub world:World,pub source:Vec<[u8;3]>,pub pixels:Vec<u8>,pub width:u32,pub height:u32 }
 pub struct WorldLoadTask { progress:Receiver<LoadProgress>,result:Receiver<Result<LoadedGameData,String>>,cancel:Arc<AtomicBool> }
 impl WorldLoadTask {
- pub fn start(root:PathBuf)->Self {
+ pub fn start(root:PathBuf,date:(u32,u32,u32))->Self {
   let (progress_tx,progress)=mpsc::channel();let (result_tx,result)=mpsc::channel();
   let cancel=Arc::new(AtomicBool::new(false));let stop=cancel.clone();
   std::thread::spawn(move||{
@@ -16,12 +16,14 @@ impl WorldLoadTask {
    let loaded=(||->Result<LoadedGameData,String>{
     check()?;send("Validating game directory",0.02);
     let assets=Assets::open(root).map_err(|e|e.to_string())?;
-    let t=Instant::now();let world=World::load_with_progress(&assets,|stage,fraction|send(stage,0.05+fraction*0.65)).map_err(|e|e.to_string())?;
+    let t=Instant::now();let mut world=World::load_at(&assets,date,|stage,fraction|send(stage,0.05+fraction*0.65)).map_err(|e|e.to_string())?;
     eprintln!("World data: {:?}",t.elapsed());check()?;
     send("Decoding province bitmap",0.72);let t=Instant::now();
     let map=assets.map_image().map_err(|e|e.to_string())?;let(width,height)=map.dimensions();
     let source=map.into_raw().chunks_exact(3).map(|p|[p[0],p[1],p[2]]).collect::<Vec<_>>();
     eprintln!("Bitmap: {:?}",t.elapsed());check()?;
+    send("Building province connectivity",0.80);
+    world.neighbors=world.province_graph(&source,width as usize);check()?;
     send("Composing political map",0.85);let t=Instant::now();
     let pixels=opencw_world::compose_map(&world,&source,width,height,true,None,true);
     eprintln!("Map composition: {:?}",t.elapsed());check()?;
