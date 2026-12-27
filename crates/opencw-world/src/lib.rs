@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;\nuse rayon::prelude::*;
+use std::collections::BTreeMap;
+use rayon::prelude::*;
 use opencw_assets::{Assets,Province,Result};
 use opencw_parser::{Entry,Value};
 #[derive(Debug)] pub struct State {pub id:u32,pub provinces:Vec<u32>,pub owner:Option<String>}
@@ -34,7 +35,11 @@ impl World {
  }
  Ok(Self{provinces,states,province_state,countries,country_colors,localization,localization_ru})
  }
- pub fn owner(&self,p:u32)->Option<&str>{self.states.get(self.province_state.get(&p)?)?.owner.as_deref()}\n pub fn province_name(&self,p:u32)->Option<&str>{self.localization.get(&format!("PROV_{p}")).map(String::as_str)}\n pub fn state_name(&self,s:u32)->Option<&str>{self.localization.get(&format!("STATE_{s}")).map(String::as_str)}\n pub fn country_name(&self,tag:&str)->Option<&str>{self.localization.get(tag).map(String::as_str)}\n pub fn localized_name(&self,key:&str,russian:bool)->Option<&str>{let table=if russian{&self.localization_ru}else{&self.localization};table.get(key).or_else(||self.localization.get(key)).map(String::as_str)}
+ pub fn owner(&self,p:u32)->Option<&str>{self.states.get(self.province_state.get(&p)?)?.owner.as_deref()}
+ pub fn province_name(&self,p:u32)->Option<&str>{self.localization.get(&format!("PROV_{p}")).map(String::as_str)}
+ pub fn state_name(&self,s:u32)->Option<&str>{self.localization.get(&format!("STATE_{s}")).map(String::as_str)}
+ pub fn country_name(&self,tag:&str)->Option<&str>{self.localization.get(tag).map(String::as_str)}
+ pub fn localized_name(&self,key:&str,russian:bool)->Option<&str>{let table=if russian{&self.localization_ru}else{&self.localization};table.get(key).or_else(||self.localization.get(key)).map(String::as_str)}
 }
 
 impl World {
@@ -65,7 +70,8 @@ pub fn compose_map(world:&World, source:&[[u8;3]], width:u32, height:u32, politi
   [c[0],c[1],c[2],255]
  }).collect();
  rows.into_iter().flatten().collect()
-}se std::collections::BTreeMap;\nuse rayon::prelude::*;
+}se std::collections::BTreeMap;
+use rayon::prelude::*;
 use opencw_assets::{Assets,Province,Result};
 use opencw_parser::{Entry,Value};
 #[derive(Debug)] pub struct State {pub id:u32,pub provinces:Vec<u32>,pub owner:Option<String>}
@@ -101,7 +107,11 @@ impl World {
  }
  Ok(Self{provinces,states,province_state,countries,country_colors,localization,localization_ru})
  }
- pub fn owner(&self,p:u32)->Option<&str>{self.states.get(self.province_state.get(&p)?)?.owner.as_deref()}\n pub fn province_name(&self,p:u32)->Option<&str>{self.localization.get(&format!("PROV_{p}")).map(String::as_str)}\n pub fn state_name(&self,s:u32)->Option<&str>{self.localization.get(&format!("STATE_{s}")).map(String::as_str)}\n pub fn country_name(&self,tag:&str)->Option<&str>{self.localization.get(tag).map(String::as_str)}\n pub fn localized_name(&self,key:&str,russian:bool)->Option<&str>{let table=if russian{&self.localization_ru}else{&self.localization};table.get(key).or_else(||self.localization.get(key)).map(String::as_str)}
+ pub fn owner(&self,p:u32)->Option<&str>{self.states.get(self.province_state.get(&p)?)?.owner.as_deref()}
+ pub fn province_name(&self,p:u32)->Option<&str>{self.localization.get(&format!("PROV_{p}")).map(String::as_str)}
+ pub fn state_name(&self,s:u32)->Option<&str>{self.localization.get(&format!("STATE_{s}")).map(String::as_str)}
+ pub fn country_name(&self,tag:&str)->Option<&str>{self.localization.get(tag).map(String::as_str)}
+ pub fn localized_name(&self,key:&str,russian:bool)->Option<&str>{let table=if russian{&self.localization_ru}else{&self.localization};table.get(key).or_else(||self.localization.get(key)).map(String::as_str)}
 }
 
 impl World {
@@ -121,7 +131,8 @@ impl World {
 /// Build an RGBA map from province RGB pixels. Borders are detected by comparing
 /// neighboring province IDs; selection is highlighted without modifying source data.
 pub fn compose_map(world:&World, source:&[[u8;3]], width:u32, height:u32, political:bool, selected:Option<u32>, borders:bool)->Vec<u8>{
- let ids=world.color_index();let palette=world.political_palette();let w=width as usize;let h=height as usize;\n if w.checked_mul(h)!=Some(source.len()){return Vec::new();}
+ let ids=world.color_index();let palette=world.political_palette();let w=width as usize;let h=height as usize;
+ if w.checked_mul(h)!=Some(source.len()){return Vec::new();}
  let mut out=Vec::with_capacity(source.len()*4);
  for y in 0..h { for x in 0..w {
   let i=y*w+x;let id=ids.get(&source[i]).copied().unwrap_or(0);
