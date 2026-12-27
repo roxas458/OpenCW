@@ -1,0 +1,8 @@
+[package]
+name = "opencw-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+opencw-assets = { path = "../opencw-assets" }
+opencw-parser = { path = "../opencw-parser" }
