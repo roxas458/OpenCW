@@ -6,4 +6,4 @@ license.workspace = true
 [dependencies]
 opencw-parser = { path = "../opencw-parser" }
 rayon.workspace = true
-image = { version = "0.25", default-features = false, features = ["bmp"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "tga", "dds", "png"] }
