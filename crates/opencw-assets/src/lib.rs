@@ -25,8 +25,15 @@ impl Assets {
   paths.sort();
   paths.par_iter().map(|p| Ok((p.clone(),self.script(p)?))).collect()
  }
+ pub fn map_path(&self,key:&str,fallback:&str)->Result<PathBuf>{
+  let entries=self.default_map()?;
+  let name=entries.iter().find(|e|e.key.as_deref()==Some(key)).and_then(|e|match &e.value{opencw_parser::Value::Atom(s)=>Some(s.as_str()),_=>None}).unwrap_or(fallback);
+  let relative=Path::new(name);
+  if relative.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err(invalid("Invalid map resource path").into());}
+  Ok(self.root.join("map").join(relative))
+ }
  pub fn provinces(&self)->Result<Vec<Province>> {
-  let text=fs::read(self.root.join("map/definition.csv"))?;
+  let text=fs::read(self.map_path("definitions","definition.csv")?)?;
   parse_definitions(&String::from_utf8_lossy(&text))
  }
  pub fn localization(&self, language:&str)->Result<std::collections::BTreeMap<String,String>>{
@@ -40,7 +47,7 @@ impl Assets {
 
  pub fn flag_image(&self,tag:&str)->Result<Option<image::RgbaImage>>{
   if tag.is_empty() || !tag.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_'){return Ok(None);}
-  for ext in ["tga","dds","png"] {let path=self.root.join("gfx/flags").join(format!("{tag}.{ext}"));if path.is_file(){return Ok(Some(image::ImageReader::open(path)?.with_guessed_format()?.decode()?.to_rgba8()));}}
+  for ext in ["tga","dds","png"] {let path=self.root.join("gfx/flags").join(format!("{tag}.{ext}"));if path.is_file(){return Ok(Some(image::ImageReader::open(path)?.decode()?.to_rgba8()));}}
   Ok(None)
  }
  pub fn map_image_async(root:PathBuf)->std::thread::JoinHandle<Result<image::RgbImage>>{
@@ -48,7 +55,7 @@ impl Assets {
  }
  pub fn root(&self)->&Path{&self.root}
  pub fn map_image(&self)->Result<image::RgbImage> {
-  Ok(image::ImageReader::open(self.root.join("map/provinces.bmp"))?.with_guessed_format()?.decode()?.to_rgb8())
+  Ok(image::ImageReader::open(self.map_path("provinces","provinces.bmp")?)?.with_guessed_format()?.decode()?.to_rgb8())
  }
 }
 pub fn parse_definitions(text:&str)->Result<Vec<Province>> {
