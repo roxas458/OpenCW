@@ -9,10 +9,15 @@ fn block(v:Option<&Value>)->Option<&[Entry]>{match v {Some(Value::Block(b))=>Som
 fn atom(v:Option<&Value>)->Option<&str>{match v{Some(Value::Atom(a))=>Some(a),_=>None}}
 fn bad(s:&str)->std::io::Error{std::io::Error::new(std::io::ErrorKind::InvalidData,s)}
 impl World {
- pub fn load(a:&Assets)->Result<Self>{
+ pub fn load(a:&Assets)->Result<Self>{Self::load_with_progress(a,|_,_|{})}
+ pub fn load_with_progress<F:FnMut(&'static str,f32)>(a:&Assets,mut progress:F)->Result<Self>{
+ progress("Reading province definitions",0.05);
  let provinces:BTreeMap<_,_>=a.provinces()?.into_iter().map(|p|(p.id,p)).collect();
+ progress("Loading localization",0.18);
  let mut states=BTreeMap::new();let mut province_state=BTreeMap::new();let mut countries=BTreeMap::new();let mut country_colors=BTreeMap::new();let localization=a.localization("english")?;let localization_ru=a.localization("russian").unwrap_or_default();
+ progress("Loading country tags",0.32);
  for (_,entries) in a.scripts("common/country_tags")? {for e in entries {if let (Some(k),Value::Atom(v))=(e.key,e.value){countries.insert(k,v);}}}
+ progress("Loading country definitions",0.48);
  for (path,entries) in a.scripts("common/countries")? {
  let file=path.file_name().and_then(|x|x.to_str()).unwrap_or("");
  let tag=countries.iter().find(|(_,mapped)| mapped.ends_with(file)).map(|(tag,_)|tag.clone());
@@ -21,6 +26,7 @@ impl World {
  if vals.len()>=3 {country_colors.insert(tag,[vals[0],vals[1],vals[2]]);}
  }
  }
+ progress("Loading state history",0.68);
  for (_,entries) in a.scripts("history/states")? {
  let s=block(get(&entries,"state")).ok_or_else(||bad("missing state block"))?;
  let id=atom(get(s,"id")).ok_or_else(||bad("missing state id"))?.parse::<u32>()?;
@@ -33,7 +39,10 @@ impl World {
  }
  if states.insert(id,State{id,provinces:ps,owner}).is_some(){return Err(bad("duplicate state").into());}
  }
- Ok(Self{provinces,states,province_state,countries,country_colors,localization,localization_ru})
+ progress("Building world indexes",0.92);
+ let world=Self{provinces,states,province_state,countries,country_colors,localization,localization_ru};
+ progress("World data ready",1.0);
+ Ok(world)
  }
  pub fn owner(&self,p:u32)->Option<&str>{self.states.get(self.province_state.get(&p)?)?.owner.as_deref()}
  pub fn province_name(&self,p:u32)->Option<&str>{self.localization.get(&format!("PROV_{p}")).map(String::as_str)}
