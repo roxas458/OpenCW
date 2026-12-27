@@ -73,3 +73,15 @@ pub fn parse_localization(input:&str)->std::collections::BTreeMap<String,String>
  }
  out
 }
+
+#[cfg(test)]
+mod localization_tests {
+ use super::*;
+ #[test]
+ fn parses_hoi_localization_rows() {
+  let data="l_english:\n TEST_KEY:0 \"Hello World\"\n OTHER:1 \"Escaped \\\"quote\\\"\"";
+  let parsed=parse_localization(data);
+  assert_eq!(parsed.get("TEST_KEY").map(String::as_str),Some("Hello World"));
+  assert_eq!(parsed.get("OTHER").map(String::as_str),Some("Escaped \"quote\""));
+ }
+}
