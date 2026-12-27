@@ -1,8 +1,8 @@
 mod ui;
-use std::{collections::HashMap,sync::Arc};
+use std::{collections::{HashMap,HashSet},sync::{Arc,mpsc}};
 use winit::{application::ApplicationHandler,event::{WindowEvent,ElementState,MouseButton,MouseScrollDelta},event_loop::{ActiveEventLoop,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Window,WindowId}};
 struct App { pixels:Vec<u8>,source:Vec<[u8;3]>,width:u32,height:u32,ids:HashMap<[u8;3],u32>,owners:HashMap<u32,String>,state_for:HashMap<u32,u32>,world:opencw_world::World,gpu:Option<Gpu>,center:[f32;2],zoom:f32,cursor:[f64;2],drag:bool,selected:Option<u32>,political:bool,borders:bool,russian:bool,assets:opencw_assets::Assets }
-struct Gpu { window:Arc<Window>,surface:wgpu::Surface<'static>,device:wgpu::Device,queue:wgpu::Queue,config:wgpu::SurfaceConfiguration,pipeline:wgpu::RenderPipeline,group:wgpu::BindGroup,camera:wgpu::Buffer,texture:wgpu::Texture,width:u32,height:u32,ctx:egui::Context,input:egui_winit::State,renderer:egui_wgpu::Renderer,frame_ms:f32,flags:HashMap<String,Option<egui::TextureHandle>>,system:sysinfo::System }
+struct Gpu { window:Arc<Window>,surface:wgpu::Surface<'static>,device:wgpu::Device,queue:wgpu::Queue,config:wgpu::SurfaceConfiguration,pipeline:wgpu::RenderPipeline,group:wgpu::BindGroup,camera:wgpu::Buffer,texture:wgpu::Texture,width:u32,height:u32,ctx:egui::Context,input:egui_winit::State,renderer:egui_wgpu::Renderer,frame_ms:f32,flags:HashMap<String,Option<egui::TextureHandle>>,system:sysinfo::System,flag_tx:mpsc::Sender<(String,Result<Option<image::RgbaImage>,String>)>,flag_rx:mpsc::Receiver<(String,Result<Option<image::RgbaImage>,String>)>,pending_flags:HashSet<String> }
 impl Gpu {
  async fn new(window:Arc<Window>,w:u32,h:u32,pixels:&[u8],source:&[[u8;3]])->Result<Self,String>{
  let instance=wgpu::Instance::default();let surface=instance.create_surface(window.clone()).map_err(|e|e.to_string())?;
@@ -21,7 +21,21 @@ impl Gpu {
  let ctx=egui::Context::default();
  let input=egui_winit::State::new(ctx.clone(),egui::ViewportId::ROOT,window.as_ref(),Some(window.scale_factor() as f32),None,Some(device.limits().max_texture_dimension_2d as usize));
  let renderer=egui_wgpu::Renderer::new(&device,config.format,None,1,false);
- Ok(Self{window,surface,device,queue,config,pipeline,group,camera,texture,width:w,height:h,ctx,input,renderer,frame_ms:0.0,flags:HashMap::new(),system:sysinfo::System::new()})
+ let (flag_tx,flag_rx)=mpsc::channel();
+ Ok(Self{window,surface,device,queue,config,pipeline,group,camera,texture,width:w,height:h,ctx,input,renderer,frame_ms:0.0,flags:HashMap::new(),system:sysinfo::System::new(),flag_tx,flag_rx,pending_flags:HashSet::new()})
+ }
+ fn request_flag(&mut self,tag:&str,root:std::path::PathBuf){
+  if self.flags.contains_key(tag)||!self.pending_flags.insert(tag.to_owned()){return;}
+  let tag=tag.to_owned();let tx=self.flag_tx.clone();
+  std::thread::spawn(move||{
+   let result=(||->Result<Option<image::RgbaImage>,String>{
+    for ext in ["tga","dds","png"]{
+     let path=root.join("gfx/flags").join(format!("{tag}.{ext}"));
+     if path.is_file(){return image::ImageReader::open(&path).map_err(|e|e.to_string())?.with_guessed_format().map_err(|e|e.to_string())?.decode().map(|img|Some(img.to_rgba8())).map_err(|e|e.to_string());}
+    } Ok(None)
+   })();
+   let _=tx.send((tag,result));
+  });
  }
  fn update_pixels(&self,pixels:&[u8]){self.queue.write_texture(wgpu::TexelCopyTextureInfo{texture:&self.texture,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},pixels,wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(self.width*4),rows_per_image:Some(self.height)},wgpu::Extent3d{width:self.width,height:self.height,depth_or_array_layers:1});}
  fn update_camera(&self,center:[f32;2],zoom:f32,map_aspect:f32,selected:Option<[u8;3]>){
@@ -29,7 +43,7 @@ impl Gpu {
  let [sx,sy]=camera_scale(view,map_aspect,zoom);
  let rgb=selected.unwrap_or([0;3]);let bytes:[f32;8]=[center[0],center[1],sx,sy,rgb[0] as f32/255.0,rgb[1] as f32/255.0,rgb[2] as f32/255.0,if selected.is_some(){1.0}else{0.0}];let raw:Vec<u8>=bytes.iter().flat_map(|v|v.to_le_bytes()).collect();self.queue.write_buffer(&self.camera,0,&raw);
  }
- fn draw(&mut self,selected:Option<&ui::ProvincePanel>,russian:bool)->Result<(),wgpu::SurfaceError>{let start=std::time::Instant::now();let frame=self.surface.get_current_texture()?;let view=frame.texture.create_view(&Default::default());let mut enc=self.device.create_command_encoder(&Default::default());{let mut p=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:None,color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None});p.set_pipeline(&self.pipeline);p.set_bind_group(0,&self.group,&[]);p.draw(0..3,0..1);}let raw=self.input.take_egui_input(&self.window);
+ fn draw(&mut self,selected:Option<&ui::ProvincePanel>,russian:bool)->Result<(),wgpu::SurfaceError>{let start=std::time::Instant::now();while let Ok((tag,result))=self.flag_rx.try_recv(){self.pending_flags.remove(&tag);let texture=match result{Ok(Some(img))=>{let size=[img.width() as usize,img.height() as usize];Some(self.ctx.load_texture(format!("flag_{tag}"),egui::ColorImage::from_rgba_unmultiplied(size,img.as_raw()),egui::TextureOptions::LINEAR))},Ok(None)=>None,Err(e)=>{eprintln!("Flag {tag}: {e}");None}};self.flags.insert(tag,texture);}let frame=self.surface.get_current_texture()?;let view=frame.texture.create_view(&Default::default());let mut enc=self.device.create_command_encoder(&Default::default());{let mut p=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:None,color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&view,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None});p.set_pipeline(&self.pipeline);p.set_bind_group(0,&self.group,&[]);p.draw(0..3,0..1);}let raw=self.input.take_egui_input(&self.window);
  self.system.refresh_cpu_usage();self.system.refresh_memory();\n let stats=ui::RuntimeStats{frame_ms:self.frame_ms,cpu_usage:self.system.global_cpu_usage(),ram_used:self.system.used_memory(),ram_total:self.system.total_memory(),cpu_threads:std::thread::available_parallelism().map(|n|n.get()).unwrap_or(1),map_bytes:u64::from(self.width)*u64::from(self.height)*3,texture_bytes:u64::from(self.width)*u64::from(self.height)*8};
  let output=self.ctx.run(raw,|ctx|ui::draw_side_panel(ctx,selected,stats,russian));
  self.input.handle_platform_output(&self.window,output.platform_output);
@@ -69,11 +83,7 @@ impl ApplicationHandler for App {
  WindowEvent::KeyboardInput{event,..} if event.state==ElementState::Pressed=>{if let PhysicalKey::Code(code)=event.physical_key{match code{KeyCode::Home=>{self.center=[0.5,0.5];self.zoom=1.0;self.redraw();},KeyCode::F1=>{self.political=true;self.refresh_map();},KeyCode::F2=>{self.political=false;self.refresh_map();},KeyCode::F3=>{self.borders=!self.borders;self.refresh_map();},KeyCode::F4=>{self.russian=!self.russian;self.redraw();if let Some(id)=self.selected{let owner=self.state_for.get(&id).and_then(|s|self.owners.get(s)).map(String::as_str).unwrap_or("Unowned");let state=self.state_for.get(&id).copied().unwrap_or(0);let pn=self.world.localized_name(&format!("PROV_{id}"),self.russian).unwrap_or("Unknown province");let sn=self.world.localized_name(&format!("STATE_{state}"),self.russian).unwrap_or("Unknown state");let cn=self.world.localized_name(owner,self.russian).unwrap_or(owner);if let Some(g)=&self.gpu{g.window.set_title(&format!("OpenCW | {pn} ({id}) | {sn} | {cn}"));}}},_=>{}}}},
  WindowEvent::RedrawRequested=>{let mut panel=self.selected.and_then(|id|self.world.province_info(id,self.russian)).map(|p|ui::ProvincePanel{id:p.province_id,province:p.province_name,state:p.state_name,country:p.owner_name,tag:p.owner_tag.unwrap_or_default(),kind:p.province_type,flag:None});if let Some(g)=&mut self.gpu{
  if let Some(p)=panel.as_mut(){if !p.tag.is_empty(){
- if !g.flags.contains_key(&p.tag){
- if g.flags.len()>=64{g.flags.clear();}
- let flag=match self.assets.flag_image(&p.tag){Ok(Some(img))=>{let size=[img.width() as usize,img.height() as usize];Some(g.ctx.load_texture(format!("flag_{}",p.tag),egui::ColorImage::from_rgba_unmultiplied(size,img.as_raw()),egui::TextureOptions::LINEAR))},Ok(None)=>None,Err(e)=>{eprintln!("Flag {}: {e}",p.tag);None}};
- g.flags.insert(p.tag.clone(),flag);
- }
+ if !g.flags.contains_key(&p.tag){g.request_flag(&p.tag,self.assets.root().to_path_buf());}
  p.flag=g.flags.get(&p.tag).and_then(|f|f.as_ref()).map(|f|f.id());
  }}
  if let Err(e)=g.draw(panel.as_ref(),self.russian){match e{wgpu::SurfaceError::Lost|wgpu::SurfaceError::Outdated=>{g.surface.configure(&g.device,&g.config);g.window.request_redraw();},wgpu::SurfaceError::OutOfMemory=>el.exit(),_=>eprintln!("{e}")}}}},
