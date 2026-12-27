@@ -3,4 +3,5 @@ name = "opencw-parser"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-\n[dependencies]\njomini = "0.39"\n
+[dependencies]
+jomini = "0.39"
