@@ -18,3 +18,5 @@ egui-wgpu = "0.31"
 egui-winit = "0.31"
 
 sysinfo = "0.33"
+
+image = { version = "0.25", default-features = false, features = ["bmp", "tga", "dds", "png"] }
