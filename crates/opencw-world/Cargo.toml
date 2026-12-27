@@ -6,3 +6,5 @@ license.workspace = true
 [dependencies]
 opencw-assets = { path = "../opencw-assets" }
 opencw-parser = { path = "../opencw-parser" }
+
+rayon.workspace = true
