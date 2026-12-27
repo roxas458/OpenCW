@@ -1,4 +1,5 @@
 mod ui;
+mod loader;
 use std::{collections::{HashMap,HashSet},sync::{Arc,mpsc}};
 use winit::{application::ApplicationHandler,event::{WindowEvent,ElementState,MouseButton,MouseScrollDelta},event_loop::{ActiveEventLoop,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Window,WindowId}};
 struct App { pixels:Vec<u8>,source:Vec<[u8;3]>,width:u32,height:u32,ids:HashMap<[u8;3],u32>,owners:HashMap<u32,String>,state_for:HashMap<u32,u32>,world:opencw_world::World,gpu:Option<Gpu>,center:[f32;2],zoom:f32,cursor:[f64;2],drag:bool,selected:Option<u32>,political:bool,borders:bool,russian:bool,assets:opencw_assets::Assets }
