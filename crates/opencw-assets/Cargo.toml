@@ -1,0 +1,9 @@
+[package]
+name = "opencw-assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+opencw-parser = { path = "../opencw-parser" }
+rayon.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp"] }
