@@ -32,10 +32,10 @@ impl Gpu {
   let tag=tag.to_owned();let tx=self.flag_tx.clone();
   std::thread::spawn(move||{
    let result=(||->Result<Option<image::RgbaImage>,String>{
-    for ext in ["tga","dds","png"]{
-     let path=root.join("gfx/flags").join(format!("{tag}.{ext}"));
-     if path.is_file(){return image::ImageReader::open(&path).map_err(|e|e.to_string())?.with_guessed_format().map_err(|e|e.to_string())?.decode().map(|img|Some(img.to_rgba8())).map_err(|e|e.to_string());}
-    } Ok(None)
+    for candidate in [tag.as_str(),tag.split_once('_').map(|(base,_)|base).unwrap_or(&tag)]{for ext in ["tga","dds","png"]{
+     let path=root.join("gfx/flags").join(format!("{candidate}.{ext}"));
+     if path.is_file(){return image::ImageReader::open(&path).map_err(|e|e.to_string())?.decode().map(|img|Some(img.to_rgba8())).map_err(|e|e.to_string());}
+    }} Ok(None)
    })();
    let _=tx.send((tag,result));
   });
@@ -86,7 +86,7 @@ impl ApplicationHandler for App {
  WindowEvent::MouseInput{state:ElementState::Pressed,button:MouseButton::Left,..}=>{if let Some(id)=self.pick(self.cursor){if self.selected!=Some(id){self.selected=Some(id);self.redraw();}let owner=self.state_for.get(&id).and_then(|s|self.owners.get(s)).map(String::as_str).unwrap_or("Unowned");let state=self.state_for.get(&id).copied().unwrap_or(0);let province_key=format!("PROV_{id}");let state_key=format!("STATE_{state}");let province_name=self.world.localized_name(&province_key,self.russian).unwrap_or("Unknown province");let state_name=self.world.localized_name(&state_key,self.russian).unwrap_or("Unknown state");let country_name=self.world.localized_name(owner,self.russian).unwrap_or(owner);if let Some(g)=&self.gpu{g.window.set_title(&format!("OpenCW | {province_name} ({id}) | {state_name} | {country_name}"));}}},
  WindowEvent::MouseWheel{delta,..}=>{let d=match delta{MouseScrollDelta::LineDelta(_,y)=>y,MouseScrollDelta::PixelDelta(p)=>p.y as f32/40.0};self.zoom=(self.zoom*1.15f32.powf(d)).clamp(1.0,32.0);self.redraw();},
  WindowEvent::KeyboardInput{event,..} if event.state==ElementState::Pressed=>{if let PhysicalKey::Code(code)=event.physical_key{match code{KeyCode::Home=>{self.center=[0.5,0.5];self.zoom=1.0;self.redraw();},KeyCode::F1=>{self.political=true;self.refresh_map();},KeyCode::F2=>{self.political=false;self.refresh_map();},KeyCode::F3=>{self.borders=!self.borders;self.refresh_map();},KeyCode::F4=>{self.russian=!self.russian;self.redraw();if let Some(id)=self.selected{let owner=self.state_for.get(&id).and_then(|s|self.owners.get(s)).map(String::as_str).unwrap_or("Unowned");let state=self.state_for.get(&id).copied().unwrap_or(0);let pn=self.world.localized_name(&format!("PROV_{id}"),self.russian).unwrap_or("Unknown province");let sn=self.world.localized_name(&format!("STATE_{state}"),self.russian).unwrap_or("Unknown state");let cn=self.world.localized_name(owner,self.russian).unwrap_or(owner);if let Some(g)=&self.gpu{g.window.set_title(&format!("OpenCW | {pn} ({id}) | {sn} | {cn}"));}}},_=>{}}}},
- WindowEvent::RedrawRequested=>{let mut panel=self.selected.and_then(|id|self.world.province_info(id,self.russian)).map(|p|ui::ProvincePanel{id:p.province_id,province:p.province_name,state:p.state_name,country:p.owner_name,tag:p.owner_tag.unwrap_or_default(),kind:p.province_type,flag:None});if let Some(g)=&mut self.gpu{
+ WindowEvent::RedrawRequested=>{let mut panel=self.selected.and_then(|id|self.world.province_info(id,self.russian)).map(|p|ui::ProvincePanel{id:p.province_id,province:p.province_name,state:p.state_name,country:p.owner_name,tag:p.owner_tag.unwrap_or_default(),kind:p.province_type,flag:None,victory_points:self.world.victory_points.get(&p.province_id).copied().unwrap_or(0)});if let Some(g)=&mut self.gpu{
  if let Some(p)=panel.as_mut(){if !p.tag.is_empty(){
  let flag_key=self.world.ideologies.get(&p.tag).map(|i|format!("{}_{}",p.tag,i)).unwrap_or_else(||p.tag.clone());
  if !g.flags.contains_key(&flag_key){g.request_flag(&flag_key,self.assets.root().to_path_buf());}
